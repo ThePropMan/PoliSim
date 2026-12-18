@@ -116,17 +116,17 @@ export class TerrainRenderer {
   private buildGround() {
     const t = this.sim.state.terrain;
     const ext = TERRAIN_HALF * 2;
-    const seg = Math.round(TERRAIN_HALF * 0.75);
+    const seg = Math.min(180, t.size);
     const geo = new THREE.PlaneGeometry(ext, ext, seg, seg);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position;
     const colors = new Float32Array(pos.count * 3);
     const c = new THREE.Color();
-    const meadow = new THREE.Color('#c7d9a7');
-    const richSoil = new THREE.Color('#b4cf88');
-    const highland = new THREE.Color('#d6d1be');
-    const townBase = new THREE.Color('#e2decb');
-    const riverbed = new THREE.Color('#9fb2ba');
+    const meadow = new THREE.Color('#bfd49a');
+    const richSoil = new THREE.Color('#a8c77b');
+    const highland = new THREE.Color('#cfc9b4');
+    const townBase = new THREE.Color('#d7d7c6');
+    const riverbed = new THREE.Color('#8ea5b0');
 
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), z = pos.getZ(i);
@@ -138,10 +138,10 @@ export class TerrainRenderer {
       } else {
         const soil = terrainAt(t, 'soil', { x, z });
         const dist = Math.hypot(x, z);
-        const urbanBlend = Math.max(0, 1 - dist / 62);
+        const urbanBlend = Math.max(0, 1 - dist / 76);
         c.copy(meadow).lerp(richSoil, soil * 0.55);
-        c.lerp(townBase, urbanBlend * 0.48);
-        if (h > 0.8) c.lerp(highland, Math.min(0.85, (h - 0.8) / 4.2));
+        c.lerp(townBase, urbanBlend * 0.52);
+        if (h > 0.8) c.lerp(highland, Math.min(0.85, (h - 0.8) / 4.5));
       }
       colors[i * 3] = c.r;
       colors[i * 3 + 1] = c.g;
@@ -168,7 +168,7 @@ export class TerrainRenderer {
       depthWrite: false,
     });
     this.water = new THREE.Mesh(geo, mat);
-    this.water.position.y = -0.58;
+    this.water.position.y = -0.52;
     this.water.renderOrder = 1;
     this.group.add(this.water);
   }
@@ -178,7 +178,7 @@ export class TerrainRenderer {
     const cx = (cell % n + 0.5) * this.sim.state.terrain.cellSize - TERRAIN_HALF;
     const cz = (Math.floor(cell / n) + 0.5) * this.sim.state.terrain.cellSize - TERRAIN_HALF;
     const h = (x: number) => { const s = Math.sin(x * 127.1 + cell * 311.7 + salt * 74.7) * 43758.5; return s - Math.floor(s); };
-    return [cx + (h(i * 2 + 1) - 0.5) * 6.5, cz + (h(i * 2 + 2) - 0.5) * 6.5];
+    return [cx + (h(i * 2 + 1) - 0.5) * 3.6, cz + (h(i * 2 + 2) - 0.5) * 3.6];
   }
 
   private buildVegetation() {
@@ -186,11 +186,10 @@ export class TerrainRenderer {
     if (this.trees) { this.group.remove(this.trees, this.trunks); this.trees.dispose(); this.trunks.dispose(); }
     if (this.rocks) { this.group.remove(this.rocks); this.rocks.dispose(); }
 
-    // Two-tier layered stylized pine/broadleaf canopy + wooden trunk
-    const c1 = new THREE.ConeGeometry(1.3, 2.5, 7);
-    c1.translate(0, 2.05, 0);
-    const c2 = new THREE.ConeGeometry(0.95, 2.1, 7);
-    c2.translate(0, 3.25, 0);
+    const c1 = new THREE.ConeGeometry(1.25, 2.4, 7);
+    c1.translate(0, 2.0, 0);
+    const c2 = new THREE.ConeGeometry(0.92, 2.0, 7);
+    c2.translate(0, 3.2, 0);
     const canopyGeo = mergeGeometries([c1, c2], false)!;
     c1.dispose(); c2.dispose();
 
@@ -200,38 +199,41 @@ export class TerrainRenderer {
     this.trees = new THREE.InstancedMesh(canopyGeo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9 }), TREES_MAX);
     this.trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: '#7a5838', roughness: 0.92 }), TREES_MAX);
 
-    const rockGeo = new THREE.DodecahedronGeometry(0.95);
+    const rockGeo = new THREE.DodecahedronGeometry(0.85);
     this.rocks = new THREE.InstancedMesh(rockGeo, new THREE.MeshStandardMaterial({ color: '#949ba3', roughness: 0.9 }), ROCKS_MAX);
 
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3();
     const col = new THREE.Color();
     let ti = 0, ri = 0;
 
-    for (let i = 0; i < t.forest.length && (ti < TREES_MAX || ri < ROCKS_MAX); i++) {
+    // Step across finer 4m cells cleanly
+    const stride = t.size > 100 ? 3 : 1;
+    for (let i = 0; i < t.forest.length && (ti < TREES_MAX || ri < ROCKS_MAX); i += stride) {
       const f = t.forest[i];
-      if (f > 0.28 && ti < TREES_MAX) {
-        const nTrees = Math.min(TREES_MAX - ti, Math.round(1 + f * 2.3));
+      if (f > 0.26 && ti < TREES_MAX) {
+        const nTrees = Math.min(TREES_MAX - ti, Math.round(1 + f * 2.2));
         for (let k = 0; k < nTrees; k++) {
           const [x, z] = this.scatter(i, k, 1);
-          if (terrainAt(t, 'water', { x, z }) > 0) continue;
+          if (terrainAt(t, 'water', { x, z }) > 0 || bilinearHeight(t, x, z) < -0.15) continue;
+          if (Math.hypot(x, z) < 75) continue; // keep urban blocks clear of wild forest trees
           p.set(x, bilinearHeight(t, x, z), z);
-          const sz = 0.72 + f * 0.65 + ((i * 31 + k * 17) % 10) / 28;
+          const sz = 0.72 + f * 0.62 + ((i * 31 + k * 17) % 10) / 28;
           sc.set(sz, sz * (0.9 + ((i + k) % 4) * 0.08), sz);
           m.compose(p, q, sc);
           this.trees.setMatrixAt(ti, m);
           this.trunks.setMatrixAt(ti, m);
-          // Subtle per-tree hue variation
-          const v = 0.88 + ((i * 13 + k * 7) % 10) * 0.025;
+          const v = 0.88 + ((i * 13 + k * 7) % 10) * 0.024;
           col.setRGB(v, Math.min(1, v * 1.04), v * 0.94);
           this.trees.setColorAt(ti, col);
           ti++;
         }
       }
       const o = t.ore[i];
-      if (o > 0.35 && ri < ROCKS_MAX) {
+      if (o > 0.38 && ri < ROCKS_MAX) {
         const [x, z] = this.scatter(i, 0, 9);
-        p.set(x, bilinearHeight(t, x, z) + 0.28, z);
-        sc.setScalar(0.7 + o);
+        if (terrainAt(t, 'water', { x, z }) > 0 || Math.hypot(x, z) < 70) continue;
+        p.set(x, bilinearHeight(t, x, z) + 0.24, z);
+        sc.setScalar(0.65 + o * 0.8);
         m.compose(p, q, sc);
         this.rocks.setMatrixAt(ri++, m);
       }
@@ -254,7 +256,7 @@ export class TerrainRenderer {
     this.group.add(this.lampsMesh);
   }
 
-  /** Merged urban road network mesh + glowing night streetlamps along arterial boulevards. */
+  /** Terrain-conforming continuous road & sidewalk ribbons + rounded intersection pads. */
   private buildRoads() {
     const roads = this.sim.state.urban?.roads ?? [];
     const era = this.sim.state.urban?.era ?? 'pastoral';
@@ -273,10 +275,23 @@ export class TerrainRenderer {
       return;
     }
 
-    const geos: THREE.BufferGeometry[] = [];
+    const posArr: number[] = [];
+    const colArr: number[] = [];
     const lampPts: THREE.Vector3[] = [];
     const col = new THREE.Color();
+    const sideCol = new THREE.Color('#dad5c7');
     const t = this.sim.state.terrain;
+
+    const pushQuad = (
+      x1: number, y1: number, z1: number,
+      x2: number, y2: number, z2: number,
+      x3: number, y3: number, z3: number,
+      x4: number, y4: number, z4: number,
+      c: THREE.Color,
+    ) => {
+      posArr.push(x1, y1, z1, x2, y2, z2, x3, y3, z3, x1, y1, z1, x3, y3, z3, x4, y4, z4);
+      for (let k = 0; k < 6; k++) colArr.push(c.r, c.g, c.b);
+    };
 
     for (let i = 0; i < roads.length; i++) {
       const r = roads[i];
@@ -284,39 +299,64 @@ export class TerrainRenderer {
       const dz = r.z2 - r.z1;
       const len = Math.hypot(dx, dz);
       if (len < 0.5) continue;
-      const mx = (r.x1 + r.x2) * 0.5;
-      const mz = (r.z1 + r.z2) * 0.5;
-      const my = bilinearHeight(t, mx, mz) + 0.08;
-      const width = r.tier === 4 ? 3.2 : r.tier === 3 ? 2.6 : r.tier === 2 ? 2.2 : 1.7;
-      const g = new THREE.BoxGeometry(width, 0.1, len + 0.6);
-      const ang = Math.atan2(dx, dz);
-      g.rotateY(ang);
-      g.translate(mx, my, mz);
+      const nx = -dz / len;
+      const nz = dx / len;
+      const halfW = r.tier === 4 ? 2.5 : r.tier === 3 ? 2.0 : r.tier === 2 ? 1.55 : 1.05;
+      const sideW = r.tier >= 2 ? halfW + 0.85 : halfW;
 
-      const hex = r.tier === 4 ? '#4a525d' : r.tier === 3 ? '#5e6570' : r.tier === 2 ? '#a89f92' : '#c7b89c';
+      const hex = r.tier === 4 ? '#4d5561' : r.tier === 3 ? '#626975' : r.tier === 2 ? '#9c9487' : '#c2b499';
       col.set(hex);
-      const ng = g.index ? g.toNonIndexed() : g;
-      const cnt = ng.attributes.position.count;
-      const arr = new Float32Array(cnt * 3);
-      for (let k = 0; k < cnt; k++) { arr[k * 3] = col.r; arr[k * 3 + 1] = col.g; arr[k * 3 + 2] = col.b; }
-      ng.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-      geos.push(ng);
+
+      // Subdivide long segments so road ribbons hug terrain undulations smoothly
+      const steps = Math.max(1, Math.ceil(len / 8));
+      for (let s = 0; s < steps; s++) {
+        const t0 = s / steps;
+        const t1 = (s + 1) / steps;
+        const ax = r.x1 + dx * t0, az = r.z1 + dz * t0;
+        const bx = r.x1 + dx * t1, bz = r.z1 + dz * t1;
+        const ay = Math.max(-0.2, bilinearHeight(t, ax, az)) + 0.08;
+        const by = Math.max(-0.2, bilinearHeight(t, bx, bz)) + 0.08;
+
+        // Sidewalk ribbon underneath
+        if (r.tier >= 2) {
+          pushQuad(
+            ax - nx * sideW, ay - 0.01, az - nz * sideW,
+            ax + nx * sideW, ay - 0.01, az + nz * sideW,
+            bx + nx * sideW, by - 0.01, bz + nz * sideW,
+            bx - nx * sideW, by - 0.01, bz - nz * sideW,
+            sideCol,
+          );
+        }
+        // Road carriageway
+        pushQuad(
+          ax - nx * halfW, ay + 0.02, az - nz * halfW,
+          ax + nx * halfW, ay + 0.02, az + nz * halfW,
+          bx + nx * halfW, by + 0.02, bz + nz * halfW,
+          bx - nx * halfW, by + 0.02, bz - nz * halfW,
+          col,
+        );
+      }
 
       if (r.tier >= 2 && i % 2 === 0 && lampPts.length < 220) {
-        const px = -dz / len;
-        const pz = dx / len;
-        lampPts.push(new THREE.Vector3(mx + px * (width * 0.55 + 0.3), my + 2.2, mz + pz * (width * 0.55 + 0.3)));
+        const mx = (r.x1 + r.x2) * 0.5, mz = (r.z1 + r.z2) * 0.5;
+        const my = Math.max(0, bilinearHeight(t, mx, mz));
+        lampPts.push(new THREE.Vector3(mx + nx * (halfW + 0.55), my + 2.1, mz + nz * (halfW + 0.55)));
       }
     }
 
-    if (geos.length) {
-      const merged = mergeGeometries(geos, false);
-      for (const g of geos) g.dispose();
-      if (merged) {
-        this.roadsMesh = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }));
-        this.roadsMesh.receiveShadow = true;
-        this.group.add(this.roadsMesh);
-      }
+    if (posArr.length) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(colArr, 3));
+      geo.computeVertexNormals();
+      this.roadsMesh = new THREE.Mesh(
+        geo,
+        new THREE.MeshStandardMaterial({
+          vertexColors: true, roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+        }),
+      );
+      this.roadsMesh.receiveShadow = true;
+      this.group.add(this.roadsMesh);
     }
 
     const m = new THREE.Matrix4();
@@ -329,7 +369,7 @@ export class TerrainRenderer {
     this.lampsMesh.instanceMatrix.needsUpdate = true;
   }
 
-  /** Era-evolving bridges across the river (timber -> stone arches -> steel truss). */
+  /** Era-evolving bridges spanning cleanly across the 16-19m spline river. */
   private buildBridges() {
     const era = this.sim.state.urban?.era ?? 'pastoral';
     if (this.lastBridgeEra === era && this.bridges.children.length > 0) return;
@@ -341,8 +381,8 @@ export class TerrainRenderer {
     }
     const t = this.sim.state.terrain;
     const river = t.river ?? [];
-    const deckColor = era === 'pastoral' ? '#a6825c' : era === 'industrial' ? '#8c8a85' : '#58606b';
-    const railColor = era === 'pastoral' ? '#7d5e3f' : era === 'industrial' ? '#6c757d' : '#c05640';
+    const deckColor = era === 'pastoral' ? '#a6825c' : era === 'industrial' ? '#8c8a85' : '#5e6673';
+    const railColor = era === 'pastoral' ? '#7d5e3f' : era === 'industrial' ? '#6c757d' : '#b85042';
 
     for (const bp of t.bridges ?? []) {
       let ni = 0, nd = Infinity;
@@ -356,31 +396,30 @@ export class TerrainRenderer {
       const deckMat = new THREE.MeshStandardMaterial({ color: deckColor, roughness: 0.82 });
       const railMat = new THREE.MeshStandardMaterial({ color: railColor, roughness: 0.65, metalness: era === 'modern' || era === 'metropolis' ? 0.45 : 0.05 });
 
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(20, 0.55, 5.2), deckMat);
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(25, 0.55, 5.4), deckMat);
       deck.castShadow = deck.receiveShadow = true;
       g.add(deck);
       for (const side of [-1, 1]) {
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(20, 0.95, 0.38), railMat);
-        rail.position.set(0, 0.6, side * 2.45);
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(25, 0.95, 0.36), railMat);
+        rail.position.set(0, 0.6, side * 2.5);
         g.add(rail);
         if (era === 'modern' || era === 'metropolis') {
-          // Steel suspension/truss arches
-          const arch = new THREE.Mesh(new THREE.BoxGeometry(14, 0.35, 0.32), railMat);
-          arch.position.set(0, 3.2, side * 2.45);
+          const arch = new THREE.Mesh(new THREE.BoxGeometry(17, 0.35, 0.32), railMat);
+          arch.position.set(0, 3.2, side * 2.5);
           g.add(arch);
-          for (const px of [-6.5, 0, 6.5]) {
+          for (const px of [-8, 0, 8]) {
             const strut = new THREE.Mesh(new THREE.BoxGeometry(0.35, 2.7, 0.32), railMat);
-            strut.position.set(px, 1.9, side * 2.45);
+            strut.position.set(px, 1.9, side * 2.5);
             g.add(strut);
           }
         }
       }
-      for (const end of [-8.5, 8.5]) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.7, 2.0, 5.0), railMat);
-        post.position.set(end, -0.5, 0);
+      for (const end of [-11, 0, 11]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.8, 2.2, 5.0), railMat);
+        post.position.set(end, -0.6, 0);
         g.add(post);
       }
-      g.position.set(bp.x, 0.08, bp.z);
+      g.position.set(bp.x, 0.14, bp.z);
       g.rotation.y = -ang + Math.PI / 2;
       this.bridges.add(g);
     }

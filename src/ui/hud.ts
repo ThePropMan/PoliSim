@@ -105,11 +105,11 @@ export class Hud {
           <div class="deck" id="deck"></div>
         </div>
         <div class="quotes">
-          ${quote('pop', 'Population', 'Citizens alive today; change vs a year ago')}
-          ${quote('happy', 'Wellbeing', 'Average citizen happiness')}
-          ${quote('legit', 'Legitimacy', 'Public confidence in the regime')}
-          ${quote('gini', 'Inequality', 'Felt income inequality (Gini)')}
-          ${quote('unemp', 'Jobless', 'Working-age adults without a job')}
+          ${quote('pop', 'Pop', 'Citizens alive today; change vs a year ago')}
+          ${quote('happy', 'Mood', 'Average citizen happiness')}
+          ${quote('legit', 'Trust', 'Public confidence in the regime')}
+          ${quote('gini', 'Gini', 'Felt income inequality (Gini)')}
+          ${quote('unemp', 'Jobs', 'Working-age adults without a job')}
           ${quote('inf', 'Prices', 'Inflation / queues')}
         </div>
         <div class="press" id="speed" role="group" aria-label="Simulation speed"></div>
@@ -134,7 +134,7 @@ export class Hud {
           <div id="tab-gov" class="hidden"></div>
           <div id="tab-economy" class="hidden"></div>
           <div id="tab-culture" class="hidden"></div>
-          <div id="tab-policy" class="hidden"><div id="policy-fields"></div><div id="absurd-laws-box"></div></div>
+          <div id="tab-policy" class="hidden"><div id="policy-lock" class="hidden"></div><div id="policy-fields"></div><div id="absurd-laws-box"></div></div>
           <div id="tab-factions" class="hidden"></div>
           <div id="tab-trends" class="hidden"><div class="chart-grid" id="charts"></div></div>
           <div id="tab-chronicle" class="hidden"><div class="log" id="log"></div></div>
@@ -144,13 +144,13 @@ export class Hud {
       <aside class="drawer right sheet closed" id="inspector"></aside>
       <div class="poligram sheet" id="poligram">
         <div class="pg-head">
-          <span>💬 <b>Poligram</b> <small class="muted">Live Citizen Wire</small></span>
+          <span><b>Town Wire</b> <small class="muted">Live Feed</small></span>
           <button class="mini-btn" id="pg-toggle">Hide</button>
         </div>
         <div class="pg-list" id="pg-list"></div>
       </div>
       <details id="climate" class="sheet climate">
-        <summary>The Political Climate <span id="clim-sum" class="muted"></span></summary>
+        <summary>Political Climate <span id="clim-sum" class="muted"></span></summary>
         <div id="climate-body"></div>
       </details>
       <div class="extras" id="extras" aria-live="polite"></div>
@@ -160,19 +160,19 @@ export class Hud {
       <div class="lens sheet">
         <select id="color-mode" title="Colour citizens by…"></select>
         <select id="bmode" title="Colour buildings by…">
-          <option value="type">Buildings: type</option>
-          <option value="tier">Buildings: height tier</option>
-          <option value="landValue">Buildings: land value</option>
-          <option value="ownership">Buildings: owner</option>
+          <option value="type">Bldgs: Type</option>
+          <option value="tier">Bldgs: Tier</option>
+          <option value="landValue">Bldgs: Value</option>
+          <option value="ownership">Bldgs: Owner</option>
         </select>
         <select id="pol-overlay" title="Map heatmap overlay">
-          <option value="off">Map: off</option>
-          <option value="landValue">Map: land value</option>
-          <option value="pollution">Map: pollution</option>
-          <option value="econ">Map: left–right</option>
-          <option value="auth">Map: order–liberty</option>
-          <option value="trad">Map: values</option>
-          <option value="wealth">Map: wealth</option>
+          <option value="off">Map: Off</option>
+          <option value="landValue">Map: Land Value</option>
+          <option value="pollution">Map: Smog</option>
+          <option value="econ">Map: Left–Right</option>
+          <option value="auth">Map: Order–Liberty</option>
+          <option value="trad">Map: Values</option>
+          <option value="wealth">Map: Wealth</option>
         </select>
         <button id="legend-toggle" title="Colour key">${ICONS.legend}</button>
         <button id="cine-toggle" title="Cinematic & Broadcast scenes (C)">${ICONS.scenes}</button>
@@ -207,7 +207,7 @@ export class Hud {
       this.q('#rec-btn').classList.toggle('rec-on', rec);
     };
     this.q('#share-btn').onclick = () => {
-      exportShareCard(this.world.renderer.domElement, this.sim);
+      exportShareCard(this.world.captureSnapshot(), this.sim);
       const url = encodeShareUrl(this.sim.state.config);
       navigator.clipboard?.writeText(url).catch(() => {});
       this.cb.onToast?.('Share Card PNG exported & Seed URL copied!');
@@ -232,7 +232,7 @@ export class Hud {
     this.q('#cine-toggle').onclick = () => this.toggleCinematics();
     this.q('#legend-toggle').onclick = () => { this.q('#legend-card').classList.toggle('hidden'); this.q('#legend-toggle').classList.toggle('on'); this.renderLegend(); };
     const cm = this.q<HTMLSelectElement>('#color-mode');
-    for (const [k, v] of Object.entries(COLOR_MODE_LABELS)) { const o = document.createElement('option'); o.value = k; o.textContent = `People: ${v}`; cm.append(o); }
+    for (const [k, v] of Object.entries(COLOR_MODE_LABELS)) { const o = document.createElement('option'); o.value = k; o.textContent = `Show: ${v}`; cm.append(o); }
     cm.value = world.colorMode;
     cm.onchange = () => { world.colorMode = cm.value as ColorMode; this.renderLegend(); };
     const bm = this.q<HTMLSelectElement>('#bmode');
@@ -274,7 +274,7 @@ export class Hud {
         this.renderTab();
         return;
       }
-      const t = (e.target as HTMLElement).closest<HTMLElement>('[data-agent],[data-building],[data-filter],[data-tool],[data-action],[data-strategy],[data-scene],[data-absurd],[data-hat],[data-spice-live],[data-landmark],[data-zone],[data-possess],[data-trigger-dilemma],[data-open-broadcast]');
+      const t = (e.target as HTMLElement).closest<HTMLElement>('[data-agent],[data-building],[data-filter],[data-tool],[data-action],[data-strategy],[data-scene],[data-absurd],[data-hat],[data-spice-live],[data-landmark],[data-zone],[data-possess],[data-trigger-dilemma],[data-open-broadcast],[data-unlock-cheats]');
       if (!t) return;
       if (t.dataset.scene) this.cine.preview(t.dataset.scene as SceneKind);
       else if (t.dataset.agent) this.selectAgent(Number(t.dataset.agent), true);
@@ -337,6 +337,11 @@ export class Hud {
         this.sim.state.plan.strategy = strat;
         this.sim.log(`Gosplan directive updated to ${PLANNING_STRATEGIES[strat].name}.`, 'economy');
         this.renderEconomy();
+      }
+      else if (t.dataset.unlockCheats !== undefined) {
+        this.sim.state.sandboxCheats = !this.sim.state.sandboxCheats;
+        this.cb.onToast?.(this.sim.state.sandboxCheats ? 'Sandbox cheats unlocked.' : 'Candidate Career rules restored.');
+        this.renderTab();
       }
       else if (t.dataset.action === 'follow') { this.world.follow = !this.world.follow; this.renderInspector(); }
       else if (t.dataset.action === 'deselect') { this.world.selectedAgentId = null; this.world.selectedBuildingId = null; this.world.follow = false; this.renderInspector(); }
@@ -701,7 +706,24 @@ export class Hud {
     else if (this.tab === 'economy') this.renderEconomy();
     else if (this.tab === 'culture') this.renderCulture();
     else if (this.tab === 'factions') this.renderFactions();
-    else if (this.tab === 'policy') this.refreshPolicy?.(this.sim.state.policy);
+    else if (this.tab === 'tools') this.renderTools();
+    else if (this.tab === 'policy') {
+      const locked = this.sim.state.mode === 'candidate' && !this.sim.state.sandboxCheats;
+      const lockEl = this.q('#policy-lock');
+      lockEl.classList.toggle('hidden', !locked);
+      this.q('#policy-fields').classList.toggle('hidden', locked);
+      this.q('#absurd-laws-box').classList.toggle('hidden', locked);
+      if (locked) {
+        lockEl.innerHTML = `<div class="cand-lock-box">
+          <h3>Candidate Career Rules Active</h3>
+          <p>Free God-Mode policy sliders are locked while campaigning. Draft legislation on the <b>Legislative Floor</b> inside <b>Campaign HQ</b> instead.</p>
+          <button data-unlock-cheats="1">Unlock Sandbox Cheats</button>
+        </div>`;
+      } else {
+        this.refreshPolicy?.(this.sim.state.policy);
+        this.renderAbsurdLaws();
+      }
+    }
   }
 
   private beliefAxes(b: Beliefs, gov?: Beliefs, color = '#222') {
@@ -1209,21 +1231,27 @@ export class Hud {
   private renderTools() {
     const dc = this.world.drawCalls;
     const ms = this.cb.getSimMs?.() ?? 0;
+    const locked = this.sim.state.mode === 'candidate' && !this.sim.state.sandboxCheats;
     this.q('#tab-tools').innerHTML = `
-      <h3>Architect Landmarks &amp; Ego Monuments</h3>
+      ${locked ? `<div class="cand-lock-box">
+        <h3>Sandbox God Tools Locked</h3>
+        <p>Architect spawns &amp; crisis shocks are locked during Candidate Career Mode.</p>
+        <button data-unlock-cheats="1">Unlock Sandbox Cheats</button>
+      </div>` : `
+      <h3>Architect Landmarks &amp; Monuments</h3>
       <div class="btn-grid-2">
-        <button data-landmark="park">🌳 Build Civic Park</button>
-        <button data-landmark="transit">🚉 Build Transit Hub</button>
-        <button data-landmark="monument">🏛️ Build Civic Monument</button>
-        <button data-landmark="statue" class="primary">🗿 Build Giant Ego Statue</button>
+        <button data-landmark="park">Build Civic Park</button>
+        <button data-landmark="transit">Build Transit Hub</button>
+        <button data-landmark="monument">Build Monument</button>
+        <button data-landmark="statue" class="primary">Build Ego Statue</button>
       </div>
-      <h3>Narrative &amp; Broadcast Triggers</h3>
+      <h3>Narrative &amp; Broadcasts</h3>
       <div class="btn-grid-2">
-        <button data-trigger-dilemma="1">⚡ Trigger Dilemma Card</button>
-        <button data-open-broadcast="1" ${this.sim.state.lastBroadcast ? '' : 'disabled'}>📺 Election Night Studio</button>
+        <button data-trigger-dilemma="1">Trigger Dilemma</button>
+        <button data-open-broadcast="1" ${this.sim.state.lastBroadcast ? '' : 'disabled'}>Election Studio</button>
       </div>
       <h3>Shocks &amp; Interventions</h3>
-      <div class="tools">${INTERVENTIONS.map(t => `<button data-tool="${t.id}" title="${esc(t.help)}"><b>${esc(t.label)}</b><span>${esc(t.help)}</span></button>`).join('')}</div>
+      <div class="tools">${INTERVENTIONS.map(t => `<button data-tool="${t.id}" title="${esc(t.help)}"><b>${esc(t.label)}</b><span>${esc(t.help)}</span></button>`).join('')}</div>`}
       <h3>Cinematic &amp; Broadcast Preferences</h3>
       <div class="cine-prefs" id="cine-prefs"></div>
       <div class="muted" style="font-size:11.5px;margin:8px 0 4px">Preview classic vignette</div>
@@ -1236,7 +1264,7 @@ export class Hud {
       </div>
       <h3>Controls &amp; Shortcuts</h3>
       <div class="tips">
-        <p><kbd>Space</kbd> pause · <kbd>1</kbd>–<kbd>6</kbd> speeds (up to ⚡1000×) · <kbd>F</kbd> follow · <kbd>H</kbd> photo mode · <kbd>Esc</kbd> close.</p>
+        <p><kbd>Space</kbd> pause · <kbd>1</kbd>–<kbd>6</kbd> speeds (up to 1000×) · <kbd>F</kbd> follow · <kbd>H</kbd> photo mode · <kbd>Esc</kbd> close.</p>
         <p>Drawers: <kbd>K</kbd> Campaign HQ, <kbd>G</kbd> State, <kbd>E</kbd> Economy, <kbd>S</kbd> Society/Compass, <kbd>D</kbd> Laws, <kbd>P</kbd> Parties, <kbd>T</kbd> Trends, <kbd>L</kbd> Chronicle, <kbd>X</kbd> Architect.</p>
       </div>`;
     this.renderCinePrefs();
@@ -1326,9 +1354,10 @@ export class Hud {
         <div class="acts"><button data-action="follow" class="icon-btn ${this.world.follow ? 'active' : ''}" title="Follow with the camera (F)">${ICONS.follow}</button><button data-action="deselect" class="icon-btn" title="Close (Esc)">${ICONS.close}</button></div>
       </div>
       <div class="inspector">
-      ${a.age >= 18 && !a.isPlayerCandidate ? `<button class="primary full-btn" style="margin-top:8px" data-possess="${a.id}">🏛️ Play as ${esc(a.name)} (Candidate Mode)</button>` : ''}
+      ${a.age >= 18 && !a.isPlayerCandidate ? `<button class="primary full-btn" style="margin-top:8px" data-possess="${a.id}">Play as ${esc(a.name)} (Candidate Mode)</button>` : ''}
+      ${a.thoughtChain?.length ? `<h3>Why They Feel This Way</h3><div class="thought-chain">${a.thoughtChain.map((t, idx) => `<div><span>${idx + 1}.</span> ${esc(t)}</div>`).join('')}</div>` : ''}
       ${a.goal ? `<h3>Life Ambition</h3><div class="need-row"><span style="text-transform:capitalize">${a.goal}</span>${bar(a.goalProgress ?? 0, '#f59f00')}<span>${pct(a.goalProgress ?? 0)}</span></div>` : ''}
-      ${a.voteReason ? `<div class="vote-chip">🗳️ Last Vote: <b>${esc(a.voteReason)}</b></div>` : ''}
+      ${a.voteReason ? `<div class="vote-chip">Last Vote: <b>${esc(a.voteReason)}</b></div>` : ''}
       <h3>Social Identity &amp; Household</h3>
       <div class="kv">
         <span class="k">Class / Subculture</span><span class="v"><b style="color:${CLASS_COLORS[a.classIdentity]}">${a.classIdentity}</b> · ${a.subculture.replace('_', ' ')}</span>

@@ -29,6 +29,7 @@ export function showSetup(
   let eraMode: EraMode = shared?.eraMode ?? 'dynamic';
   let spice: SpiceLevel = shared?.spice ?? 'standard';
   let chaosMods = new Set<string>(['hyper_polar', 'absurd_annual']);
+  let step: 1 | 2 = 1;
 
   // Candidate Creator defaults
   let candName = 'Elena Vance';
@@ -42,49 +43,79 @@ export function showSetup(
 
   root.classList.remove('hidden');
   root.innerHTML = `
-    <div class="front">
-      <div class="front-inner">
-        <header class="front-mast">
-          <div class="ears"><span>PoliSim 2.0 · Living 3D Society Engine</span><span>Up to 3,000 Citizens</span></div>
-          <h1>Poli<i>Sim</i></h1>
-          <div class="dateline">
-            <span>Skyline Growth</span><span>Deep Citizen Minds</span><span>Candidate Career</span><span>Zero Ideological Bias</span>
+    <div class="studio-setup">
+      <div class="setup-panel">
+        <header class="setup-mast">
+          <div class="setup-brand-row">
+            <span class="setup-badge">POLISIM 2.0</span>
+            <span class="muted">Architectural Society Engine · Up to 3,000 Citizens</span>
+          </div>
+          <h1>Poli<span>Sim</span></h1>
+          <div class="setup-steps" id="step-nav">
+            <button class="step-pill active" data-step="1">1. Mode &amp; Scale</button>
+            <button class="step-pill" data-step="2">2. Candidate &amp; Charter</button>
           </div>
         </header>
 
-        <section class="mode-strip" id="mode-tabs">
-          <button class="mode-card" data-mode="candidate">
-            <div class="m-icon">🏛️</div>
-            <div class="m-title">Run as Candidate</div>
-            <div class="m-desc">Campaign, debate, pass bills, dig dossiers &amp; hold power.</div>
-          </button>
-          <button class="mode-card" data-mode="sandbox">
-            <div class="m-icon">🌍</div>
-            <div class="m-title">Architect Sandbox</div>
-            <div class="m-desc">Design any constitution, shape skylines &amp; run experiments.</div>
-          </button>
-          <button class="mode-card" data-mode="scenario">
-            <div class="m-icon">🎯</div>
-            <div class="m-title">Scenarios</div>
-            <div class="m-desc">Handcrafted political crises, skyline rushes &amp; challenges.</div>
-          </button>
-          <button class="mode-card" data-mode="chaos">
-            <div class="m-icon">🔥</div>
-            <div class="m-title">Chaos Lab</div>
-            <div class="m-desc">Battle royales, hyper-polarization &amp; annual absurd laws.</div>
-          </button>
-        </section>
-
-        <div id="scenario-panel" class="hidden">
-          <section class="front-section">
-            <h3>Choose a Playable Scenario <small>Instant launch with objectives &amp; medals</small></h3>
-            <div class="scenario-grid" id="scenario-cards"></div>
+        <div id="step-1" class="setup-body">
+          <section class="setup-block">
+            <div class="block-head"><h3>Select Experience</h3><span class="muted">Choose how you shape the city</span></div>
+            <div class="mode-strip" id="mode-tabs">
+              <button class="mode-card" data-mode="candidate">
+                <span class="m-svg">${ICONS.candidate}</span>
+                <div class="m-title">Candidate Career</div>
+                <div class="m-desc">Campaign across districts, debate live, negotiate multi-clause bills &amp; win power.</div>
+              </button>
+              <button class="mode-card" data-mode="sandbox">
+                <span class="m-svg">${ICONS.policy}</span>
+                <div class="m-title">Architect Sandbox</div>
+                <div class="m-desc">Full constitutional control, district zoning brushes &amp; stress experiments.</div>
+              </button>
+              <button class="mode-card" data-mode="scenario">
+                <span class="m-svg">${ICONS.trends}</span>
+                <div class="m-title">Scenarios</div>
+                <div class="m-desc">Handcrafted political crises, skyline races &amp; medal objectives.</div>
+              </button>
+              <button class="mode-card" data-mode="chaos">
+                <span class="m-svg">${ICONS.events}</span>
+                <div class="m-title">Chaos Lab</div>
+                <div class="m-desc">Ideology battle royales, hyper-polarization &amp; annual novelty decrees.</div>
+              </button>
+            </div>
           </section>
+
+          <div id="scenario-panel" class="hidden">
+            <section class="setup-block">
+              <div class="block-head"><h3>Playable Scenarios</h3><span class="muted">Click any card to launch immediately</span></div>
+              <div class="scenario-grid" id="scenario-cards"></div>
+            </section>
+          </div>
+
+          <div id="scale-panel">
+            <section class="setup-block">
+              <div class="block-head"><h3>City Scale, Era &amp; Spice</h3><span class="muted">Dial realism vs. satirical tone</span></div>
+              <div class="sizes" id="size-cards"></div>
+              <div class="tweak-bar">
+                <label class="tweak-group">
+                  <span>Architectural Era</span>
+                  <select id="era-select">
+                    ${ERA_OPTIONS.map(e => `<option value="${e.id}">${esc(e.label)}</option>`).join('')}
+                  </select>
+                </label>
+                <div class="tweak-group">
+                  <span>Spice Level</span>
+                  <div class="spice-pills" id="spice-pills">
+                    ${SPICE_OPTIONS.map(sp => `<button data-spice="${sp.id}" title="${esc(sp.desc)}">${esc(sp.label)}</button>`).join('')}
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
         </div>
 
-        <div id="custom-panel">
-          <div id="cand-panel" class="front-section">
-            <h3>Your Candidate <small>Enter the city as a living politician</small></h3>
+        <div id="step-2" class="setup-body hidden">
+          <div id="cand-panel" class="setup-block">
+            <div class="block-head"><h3>Your Candidate</h3><span class="muted">Enter the city as a living politician</span></div>
             <div class="cand-creator-grid">
               <div class="cand-col">
                 <label class="field-lbl">Candidate Name
@@ -117,60 +148,42 @@ export function showSetup(
             </div>
           </div>
 
-          <div id="chaos-panel" class="front-section hidden">
-            <h3>Chaos Modifiers <small>Stack wild modifiers for viral experiments</small></h3>
+          <div id="chaos-panel" class="setup-block hidden">
+            <div class="block-head"><h3>Chaos Lab Modifiers</h3><span class="muted">Stack wild rules</span></div>
             <div class="chaos-grid" id="chaos-cards"></div>
           </div>
 
-          <section class="front-section">
-            <h3>World Scale, Era &amp; Spice <small>Dial realism vs. chaos and architectural era</small></h3>
-            <div class="sizes" id="size-cards"></div>
-            <div class="tweak-bar">
-              <label class="tweak-group">
-                <span>Architectural Era</span>
-                <select id="era-select">
-                  ${ERA_OPTIONS.map(e => `<option value="${e.id}">${esc(e.label)}</option>`).join('')}
-                </select>
-              </label>
-              <div class="tweak-group">
-                <span>Spice Slider (Goofy / Viral Events)</span>
-                <div class="spice-pills" id="spice-pills">
-                  ${SPICE_OPTIONS.map(sp => `<button data-spice="${sp.id}" title="${esc(sp.desc)}">${esc(sp.label)}</button>`).join('')}
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section class="front-section">
-            <h3>The Founding Charter <small>Every ideology has authentic strengths &amp; failure modes</small></h3>
+          <section class="setup-block">
+            <div class="block-head"><h3>Founding Charter</h3><span class="muted">Starting constitution &amp; political economy</span></div>
             <div class="charters" id="ideology-cards"></div>
             <div class="brief" id="brief"></div>
           </section>
 
           <details class="advanced" id="advanced">
-            <summary>Fine-tune Constitution, Culture &amp; World Seed</summary>
+            <summary>Advanced Constitution, Culture &amp; World Seed</summary>
             <div class="grid-2">
-              <div><h3>Institutions, Economy &amp; Fiscal Policy</h3><div id="policy-fields"></div></div>
+              <div><h3>Institutions &amp; Fiscal Policy</h3><div id="policy-fields"></div></div>
               <div>
-                <h3>Culture, Faith &amp; Starting Beliefs</h3><div id="culture-fields"></div>
+                <h3>Culture &amp; Starting Beliefs</h3><div id="culture-fields"></div>
                 <h3>World Generation</h3>
                 <div class="slider-row"><label>Population</label><input id="pop" type="range" min="40" max="3000" step="20"><span class="val" id="pop-val"></span></div>
                 <div class="slider-row"><label>World seed</label><input id="seed" type="number" class="seed-input"></div>
               </div>
             </div>
           </details>
-
-          <div class="setup-actions">
-            <button class="primary launch-btn" id="start">Launch World ${ICONS.arrow}</button>
-            ${opts.hasAutosave && opts.onResume ? '<button class="secondary-btn" id="resume">Resume Saved City</button>' : ''}
-            <button class="secondary-btn" id="load">Load Save…</button>
-            <input type="file" id="file" accept=".json,application/json" class="hidden">
-            <span class="launch-summary" id="summary"></span>
-          </div>
         </div>
+
+        <footer class="setup-actions">
+          <button class="primary launch-btn" id="next-step">Continue to Charter ${ICONS.arrow}</button>
+          <button class="primary launch-btn hidden" id="start">Launch City ${ICONS.arrow}</button>
+          ${opts.hasAutosave && opts.onResume ? '<button class="secondary-btn" id="resume">Resume Saved</button>' : ''}
+          <button class="secondary-btn" id="load">Load JSON</button>
+          <input type="file" id="file" accept=".json,application/json" class="hidden">
+          <span class="launch-summary" id="summary"></span>
+        </footer>
       </div>
     </div>
-    <div class="window-caption">Live golden-hour 3D preview · Drag to admire the skyline</div>`;
+    <div class="window-caption">Live 3D valley preview · Drag to orbit</div>`;
 
   const $ = <T extends HTMLElement>(sel: string) => root.querySelector(sel) as T;
   const sizeCards = $('#size-cards'), ideoCards = $('#ideology-cards');
@@ -198,13 +211,23 @@ export function showSetup(
       : undefined,
   });
 
+  const setStep = (s: 1 | 2) => {
+    step = s;
+    root.querySelectorAll<HTMLButtonElement>('[data-step]').forEach(b => b.classList.toggle('active', Number(b.dataset.step) === step));
+    $('#step-1').classList.toggle('hidden', step !== 1);
+    $('#step-2').classList.toggle('hidden', step !== 2);
+    $('#next-step').classList.toggle('hidden', step === 2 || mode === 'scenario');
+    $('#start').classList.toggle('hidden', step !== 2 && mode !== 'scenario');
+  };
+
   const renderModes = () => {
     root.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach(b => b.classList.toggle('selected', b.dataset.mode === mode));
     $('#scenario-panel').classList.toggle('hidden', mode !== 'scenario');
-    $('#custom-panel').classList.toggle('hidden', mode === 'scenario');
+    $('#scale-panel').classList.toggle('hidden', mode === 'scenario');
     $('#cand-panel').classList.toggle('hidden', mode !== 'candidate');
     $('#chaos-panel').classList.toggle('hidden', mode !== 'chaos');
     if (mode === 'chaos') spice = 'chaos';
+    setStep(step);
     syncSpice();
     syncWorld();
   };
@@ -292,17 +315,20 @@ export function showSetup(
 
   const syncWorld = () => {
     popInput.value = String(population); popVal.textContent = String(population); seedInput.value = String(seed);
-    const modeTag = mode === 'candidate' ? `Campaigning as ${candName}` : mode === 'chaos' ? 'Chaos Lab' : 'Architect Sandbox';
-    $('#summary').textContent = `${modeTag} · ${population} citizens · ${ideology.name} · ${eraMode} · ${spice}`;
+    const modeTag = mode === 'candidate' ? `Candidate: ${candName}` : mode === 'chaos' ? 'Chaos Lab' : 'Architect Sandbox';
+    $('#summary').textContent = `${modeTag} · ${population} pop · ${ideology.name} · ${eraMode}`;
     const p = policy;
     const gov = { none: 'No state', council: 'Open councils', democracy: `Elected (${p.electoralSystem.toUpperCase()})`, autocracy: 'One-party rule', monarchy: 'Hereditary crown' }[p.governance];
     const pc = (v: number) => `${Math.round(v * 100)}%`;
-    $('#brief').innerHTML = `<div class="nm">${ideology.name}</div><div class="muted" style="font-style:italic">${ideology.tag}</div>
-      <div class="facts"><span>Government <b>${gov}</b></span><span>Property <b>${p.ownership}</b></span><span>Allocation <b>${p.allocation}</b></span>
-      <span>Tax <b>${pc(p.taxRate)}</b></span><span>Welfare <b>${pc(p.welfare)}</b></span><span>Liberty <b>${pc(p.civilLiberty)}</b></span><span>Press <b>${pc(p.pressFreedom)}</b></span></div>`;
+    $('#brief').innerHTML = `<div class="nm">${ideology.name}</div><div class="muted">${ideology.tag}</div>
+      <div class="facts"><span>Gov <b>${gov}</b></span><span>Property <b>${p.ownership}</b></span><span>Alloc <b>${p.allocation}</b></span>
+      <span>Tax <b>${pc(p.taxRate)}</b></span><span>Welfare <b>${pc(p.welfare)}</b></span><span>Liberty <b>${pc(p.civilLiberty)}</b></span></div>`;
   };
 
-  // Wire controls
+  root.querySelectorAll<HTMLButtonElement>('[data-step]').forEach(b => {
+    b.onclick = () => setStep(Number(b.dataset.step) as 1 | 2);
+  });
+  $('#next-step').onclick = () => setStep(2);
   root.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach(b => {
     b.onclick = () => { mode = b.dataset.mode as GameMode; renderModes(); };
   });

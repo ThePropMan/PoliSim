@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 
 /**
- * Procedural texture generator for PoliSim 2.0's Sunlit Miniature aesthetic.
- * Synthesizes crisp facade window grids (diffuse + emissive night maps) for each architectural style
- * so buildings look rich, detailed, and glow warmly at night with zero network fetches.
+ * High-DPI Procedural Architectural Facade Atlas (512x512):
+ * Clean, bright neutral base tones so vertex-color tinting stays crisp and luminous,
+ * with window sills, mullions, spandrel bands, and warm night-lit interior scatter.
  */
 
 export interface FacadeTextures {
@@ -22,10 +22,11 @@ function makeFacadePair(opts: {
   rows: number;
   padX: number;
   padY: number;
-  band?: boolean;
+  sill?: boolean;
+  curtainWall?: boolean;
   seed: number;
 }): { map: THREE.CanvasTexture; emissive: THREE.CanvasTexture } {
-  const S = 256;
+  const S = 512;
   const cDiff = document.createElement('canvas');
   const cEm = document.createElement('canvas');
   cDiff.width = cDiff.height = S;
@@ -33,43 +34,51 @@ function makeFacadePair(opts: {
   const gd = cDiff.getContext('2d')!;
   const ge = cEm.getContext('2d')!;
 
-  // Base facade wall
   gd.fillStyle = opts.bg;
   gd.fillRect(0, 0, S, S);
   ge.fillStyle = '#000000';
   ge.fillRect(0, 0, S, S);
 
-  // Subtle horizontal floor bands / plaster texture
+  // Subtle vertical & horizontal stone/panel texture
+  gd.fillStyle = 'rgba(0,0,0,0.03)';
+  for (let y = 0; y < S; y += 16) gd.fillRect(0, y, S, 1);
+
   const cw = S / opts.cols;
   const ch = S / opts.rows;
   for (let r = 0; r < opts.rows; r++) {
     const y = r * ch;
     gd.fillStyle = opts.trim;
-    gd.fillRect(0, y, S, opts.band ? 5 : 2.5);
+    gd.fillRect(0, y, S, opts.curtainWall ? 10 : 5);
     for (let c = 0; c < opts.cols; c++) {
       const x = c * cw;
       const wx = x + opts.padX;
       const wy = y + opts.padY;
       const ww = cw - opts.padX * 2;
       const wh = ch - opts.padY * 2;
-      // Deterministic lit-window scatter so buildings sparkle naturally at dusk
       const h = Math.sin((r * 37 + c * 91 + opts.seed * 13) * 12.9898) * 43758.5453;
       const rnd = h - Math.floor(h);
 
-      // Window frame shadow
-      gd.fillStyle = 'rgba(20, 28, 42, 0.22)';
-      gd.fillRect(wx - 1, wy - 1, ww + 2, wh + 2);
-      // Glass pane
+      // Recessed window reveal
+      gd.fillStyle = 'rgba(18, 24, 38, 0.28)';
+      gd.fillRect(wx - 2, wy - 2, ww + 4, wh + 3);
+      // Window glass
       gd.fillStyle = opts.winOff;
       gd.fillRect(wx, wy, ww, wh);
-      // Sky highlight reflection on glass
-      gd.fillStyle = 'rgba(255, 255, 255, 0.25)';
-      gd.fillRect(wx, wy, ww, Math.max(2, wh * 0.28));
+      // Diagonal sky reflection sheen
+      gd.fillStyle = opts.curtainWall ? 'rgba(235, 246, 255, 0.36)' : 'rgba(255, 255, 255, 0.22)';
+      gd.fillRect(wx, wy, ww, Math.max(4, wh * 0.32));
+      // Center mullion
+      gd.fillStyle = 'rgba(255, 255, 255, 0.28)';
+      gd.fillRect(wx + ww * 0.5 - 1, wy, 2, wh);
+      // Stone window sill
+      if (opts.sill) {
+        gd.fillStyle = '#f5f2ea';
+        gd.fillRect(wx - 3, wy + wh, ww + 6, 4);
+      }
 
-      // Emissive warm interior light (~58% windows lit at night)
-      if (rnd < 0.62) {
-        ge.fillStyle = rnd < 0.14 ? '#ffd08a' : rnd < 0.45 ? opts.winOn : '#d8ebff';
-        ge.fillRect(wx + 1, wy + 1, Math.max(2, ww - 2), Math.max(2, wh - 2));
+      if (rnd < 0.6) {
+        ge.fillStyle = rnd < 0.16 ? '#ffd18a' : rnd < 0.44 ? opts.winOn : '#d8ebff';
+        ge.fillRect(wx + 2, wy + 2, Math.max(4, ww - 4), Math.max(4, wh - 4));
       }
     }
   }
@@ -90,20 +99,20 @@ function makeFacadePair(opts: {
 export function createFacadeTextures(): FacadeTextures {
   return {
     classic: makeFacadePair({
-      bg: '#f2ece1', trim: '#dfd5c3', winOff: '#4f6478', winOn: '#ffdd94',
-      cols: 4, rows: 4, padX: 12, padY: 10, seed: 1,
+      bg: '#f7f4ed', trim: '#e6dfd1', winOff: '#4f657a', winOn: '#ffdd94',
+      cols: 4, rows: 4, padX: 24, padY: 20, sill: true, seed: 1,
     }),
     brutalist: makeFacadePair({
-      bg: '#cfd2d6', trim: '#aeb3ba', winOff: '#3d4652', winOn: '#ffe099',
-      cols: 5, rows: 5, padX: 7, padY: 9, band: true, seed: 2,
+      bg: '#e5e7eb', trim: '#c7ccd4', winOff: '#44505e', winOn: '#ffe099',
+      cols: 5, rows: 5, padX: 14, padY: 18, seed: 2,
     }),
     glass: makeFacadePair({
-      bg: '#b9d1e4', trim: '#89a7bf', winOff: '#446b8c', winOn: '#e8f4ff',
-      cols: 6, rows: 6, padX: 3, padY: 5, band: true, seed: 3,
+      bg: '#dceaf5', trim: '#9dbbd4', winOff: '#6893b8', winOn: '#e8f4ff',
+      cols: 6, rows: 6, padX: 5, padY: 8, curtainWall: true, seed: 3,
     }),
     gilded: makeFacadePair({
-      bg: '#f6edd9', trim: '#d9bc7a', winOff: '#556578', winOn: '#ffe29c',
-      cols: 4, rows: 4, padX: 13, padY: 10, band: true, seed: 4,
+      bg: '#faf4e6', trim: '#e0cfa3', winOff: '#52657a', winOn: '#ffe29c',
+      cols: 4, rows: 4, padX: 25, padY: 20, sill: true, seed: 4,
     }),
   };
 }

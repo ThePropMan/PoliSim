@@ -268,24 +268,76 @@ export function holdDistrictRally(sim: Simulation, districtKey?: number): string
   }
 
   const locName = targetD?.name ?? 'Central Plaza';
+  c.activeRally = { x: pos.x, z: pos.z, untilDay: s.day + 4, color: fac.color, districtName: locName };
   sim.log(`RALLY: ${agent.name} packed ${locName} — ${swayed} voters rallied behind ${fac.name}!`, 'politics', agent.id, { kind: 'rally', color: fac.color, pos });
   pushSocialPost(sim, `Just watched ${agent.name} speak in ${locName}. Crowd went electric!! #${fac.name.replace(/\s+/g, '')}`, 'pos', 'rally');
-  return `Packed rally in ${locName}: swayed ${swayed} voters & boosted recognition to ${Math.round(c.nameRecognition * 100)}%.`;
+  return `Packed rally in ${locName}: swayed ${swayed} voters & erected a 4-day rally stage!`;
 }
 
-export function fundraise(sim: Simulation, kind: 'grassroots' | 'backroom'): string {
+export function openDistrictOffice(sim: Simulation, districtKey: number): string {
+  const s = sim.state;
+  const c = s.candidate;
+  if (!c) return 'No active candidate.';
+  c.districtOffices ??= [];
+  if (c.districtOffices.includes(districtKey)) return 'You already operate a campaign office in this district.';
+  if (c.politicalCapital < 10 || c.warChest < 65) return 'Need 10 Political Capital & 65 War Chest.';
+  c.politicalCapital -= 10;
+  c.warChest -= 65;
+  c.districtOffices.push(districtKey);
+  c.nameRecognition = clamp(c.nameRecognition + 0.06);
+  const d = districtMap(sim).get(districtKey);
+  sim.log(`CAMPAIGN HQ: Opened a local field office in ${d?.name ?? 'District #' + districtKey}.`, 'politics');
+  return `Opened permanent field office in ${d?.name ?? 'District #' + districtKey}!`;
+}
+
+export function fundraise(sim: Simulation, kind: 'grassroots' | 'backroom' | 'guild' | 'union'): string {
   const s = sim.state;
   const c = s.candidate;
   if (!c) return 'No active candidate.';
   if (c.politicalCapital < 10) return 'Need 10 Political Capital.';
   c.politicalCapital -= 10;
+  c.donors ??= [];
 
   if (kind === 'grassroots') {
-    const raised = Math.round(35 + c.nameRecognition * 65 + (sim.faction(c.factionId)?.members ?? 5) * 1.4);
+    const members = s.agents.filter(a => a.factionId === c.factionId && a.age >= 18);
+    let raised = 0;
+    for (const m of members.slice(0, 25)) {
+      const hh = sim.household(m.householdId);
+      if (hh && hh.money > 15) { const gift = Math.min(4, hh.money * 0.05); hh.money -= gift; raised += gift; }
+    }
+    raised = Math.max(30, Math.round(raised + c.nameRecognition * 45));
     c.warChest += raised;
     c.credibility = clamp(c.credibility + 0.03);
-    sim.log(`FUNDRAISER: Grassroots supporters pitched in ${raised} for ${sim.agent(c.agentId)?.name}'s campaign.`, 'politics');
-    return `Raised ${raised} from clean grassroots donors (+3% credibility).`;
+    sim.log(`FUNDRAISER: Grassroots supporters pitched in ${raised} for ${sim.agent(c.agentId)?.name}.`, 'politics');
+    return `Raised ${raised} from grassroots supporters (+3% credibility).`;
+  }
+
+  if (kind === 'guild') {
+    const elites = s.households.filter(h => h.money > 140).sort((a, b) => b.money - a.money).slice(0, 5);
+    let raised = 0;
+    for (const hh of elites) { const gift = Math.min(35, hh.money * 0.08); hh.money -= gift; raised += gift; }
+    raised = Math.max(85, Math.round(raised));
+    c.warChest += raised;
+    c.donors.push({
+      id: `don-${sim.nextId()}`, bloc: 'guild', label: 'Merchants & Property Guild', amount: raised,
+      expectation: 'Keep taxes below 20% or unlock CBD upzoning', metric: 'tax_low', expiresDay: s.day + 90,
+    });
+    sim.log(`DONOR PACT: Business Guild contributed ${raised} to ${sim.agent(c.agentId)?.name} (expects low taxes).`, 'politics');
+    return `Raised ${raised} from Business Guilds (expects taxes < 20%).`;
+  }
+
+  if (kind === 'union') {
+    const workers = s.households.filter(h => h.money > 25).slice(0, 18);
+    let raised = 0;
+    for (const hh of workers) { const gift = Math.min(5, hh.money * 0.06); hh.money -= gift; raised += gift; }
+    raised = Math.max(70, Math.round(raised));
+    c.warChest += raised;
+    c.donors.push({
+      id: `don-${sim.nextId()}`, bloc: 'union', label: 'Civic Labor Federation', amount: raised,
+      expectation: 'Expand welfare above 55%', metric: 'welfare_high', expiresDay: s.day + 90,
+    });
+    sim.log(`DONOR PACT: Labor Federation contributed ${raised} to ${sim.agent(c.agentId)?.name} (expects welfare > 55%).`, 'politics');
+    return `Raised ${raised} from Labor Unions (expects welfare > 55%).`;
   }
 
   // Shady backroom deal: big cash fast, risks scandal heat!
@@ -294,9 +346,9 @@ export function fundraise(sim: Simulation, kind: 'grassroots' | 'backroom'): str
   const teflon = c.traits.includes('teflon') ? 0.55 : 1.0;
   c.scandalHeat = clamp(c.scandalHeat + 0.14 * teflon);
   c.credibility = clamp(c.credibility - 0.04 * teflon);
-  if (s.policy.pressFreedom > 0.55 && sim.rng.chance(0.3 * teflon)) {
+  if (s.policy.pressFreedom > 0.55 && sim.rng.chance(0.32 * teflon)) {
     s.gov.scandal = clamp(s.gov.scandal + 0.12);
-    pushSocialPost(sim, `Spotted ${sim.agent(c.agentId)?.name} slipping out the back door of the Merchants' Guild with a very heavy briefcase... 👀`, 'angry', 'scandal');
+    pushSocialPost(sim, `Spotted ${sim.agent(c.agentId)?.name} slipping out the back door of the Merchants' Guild with a heavy briefcase...`, 'angry', 'scandal');
   }
   return `Pocketed ${raised} from backroom donors (+${Math.round(14 * teflon)}% scandal risk).`;
 }
@@ -499,12 +551,40 @@ export function answerDebate(sim: Simulation, optionId: string): { finished: boo
 
 // ---------------------------------------------------------------- Legislative Bills & Parliamentary Floor
 
-export function draftBill(sim: Simulation, title: string, key: keyof Policy | 'absurd_law', value: number | string): PendingBill | null {
+function clauseAlign(sim: Simulation, f: Faction, key: keyof Policy | 'absurd_law' | 'landmark', value: number | string): number {
+  const s = sim.state;
+  if (key === 'taxRate' || key === 'welfare' || key === 'wageFloor') {
+    const cur = Number(s.policy[key] ?? 0);
+    return (Number(value) - cur) * -f.platform.econ;
+  }
+  if (key === 'enforcement' || key === 'militaryPower') {
+    const cur = Number(s.policy[key] ?? 0);
+    return (Number(value) - cur) * f.platform.auth;
+  }
+  if (key === 'civilLiberty' || key === 'pressFreedom') {
+    const cur = Number(s.policy[key] ?? 0);
+    return (Number(value) - cur) * -f.platform.auth;
+  }
+  if (key === 'zoningFreedom') return (Number(value) - 0.5) * (f.platform.econ * 0.4 - f.platform.trad * 0.4);
+  if (key === 'greenRegulation') return (Number(value) - (s.policy.greenRegulation ?? 0.2)) * (-f.platform.econ * 0.35 - f.platform.trad * 0.25);
+  if (key === 'absurd_law') return s.spice === 'chaos' ? 0.15 : -0.05;
+  if (key === 'landmark') return 0.08;
+  return 0;
+}
+
+export function draftBill(
+  sim: Simulation,
+  title: string,
+  key: keyof Policy | 'absurd_law',
+  value: number | string,
+  extraClauses?: { title: string; key: keyof Policy | 'absurd_law' | 'landmark'; value: number | string }[],
+): PendingBill | null {
   const s = sim.state;
   const c = s.candidate;
   if (!c) return null;
   if (!c.inOffice && s.policy.governance !== 'democracy' && s.policy.governance !== 'council') return null;
 
+  const clauses = [{ title, key: key as keyof Policy | 'absurd_law' | 'landmark', value }, ...(extraClauses ?? [])];
   const isDecree = s.policy.governance === 'autocracy' || s.policy.governance === 'monarchy';
   const supportByFaction: PendingBill['supportByFaction'] = [];
   let yesSeats = 0;
@@ -522,24 +602,9 @@ export function draftBill(sim: Simulation, title: string, key: keyof Policy | 'a
       vote = f.id === s.gov.rulingFactionId ? 'yes' : 'no';
       reason = f.id === s.gov.rulingFactionId ? 'Loyal to ruler' : 'Excluded opposition';
     } else {
-      // Ideological alignment check against the proposed policy shift
       let align = 0;
-      if (key === 'taxRate' || key === 'welfare' || key === 'wageFloor') {
-        const cur = Number(s.policy[key] ?? 0);
-        const dir = Number(value) - cur; // positive = more left
-        align = dir * -f.platform.econ;
-      } else if (key === 'enforcement' || key === 'militaryPower') {
-        const cur = Number(s.policy[key] ?? 0);
-        align = (Number(value) - cur) * f.platform.auth;
-      } else if (key === 'civilLiberty' || key === 'pressFreedom') {
-        const cur = Number(s.policy[key] ?? 0);
-        align = (Number(value) - cur) * -f.platform.auth;
-      } else if (key === 'zoningFreedom') {
-        align = (Number(value) - 0.5) * (f.platform.econ * 0.4 - f.platform.trad * 0.4);
-      } else if (key === 'absurd_law') {
-        align = s.spice === 'chaos' ? 0.15 : -0.05;
-      }
-      if (align > 0.04) { vote = 'yes'; reason = 'Aligns with party platform'; }
+      for (const cl of clauses) align += clauseAlign(sim, f, cl.key, cl.value);
+      if (align > 0.04) { vote = 'yes'; reason = clauses.length > 1 ? 'Package satisfies coalition' : 'Aligns with party platform'; }
       else if (align < -0.06) { vote = 'no'; reason = 'Clashes with party ideology'; }
       else { vote = 'undecided'; reason = 'Open to coalition deal'; }
     }
@@ -548,11 +613,13 @@ export function draftBill(sim: Simulation, title: string, key: keyof Policy | 'a
     supportByFaction.push({ factionId: f.id, name: f.name, color: f.color, seats, vote, reason });
   }
 
+  const fullTitle = clauses.length > 1 ? `${title} (+${clauses.length - 1} rider${clauses.length > 2 ? 's' : ''})` : title;
   const bill: PendingBill = {
     id: `bill-${sim.nextId()}`,
-    title,
+    title: fullTitle,
     key,
     value,
+    clauses,
     yesSeats,
     noSeats,
     neededSeats: Math.floor(totalSeats / 2) + 1,
@@ -603,12 +670,15 @@ export function callBillVote(sim: Simulation): { passed: boolean; message: strin
   c.pendingBill = null;
   if (passed) {
     c.billsPassed++;
-    if (bill.key === 'absurd_law') {
-      toggleAbsurdLaw(sim, String(bill.value));
-    } else {
-      const next = { ...s.policy, [bill.key]: bill.value } as Policy;
-      if (typeof bill.value === 'string') applyPolicyChange(sim, next);
-      else s.policy = next;
+    const clauses = bill.clauses ?? [{ title: bill.title, key: bill.key, value: bill.value }];
+    for (const cl of clauses) {
+      if (cl.key === 'absurd_law') {
+        toggleAbsurdLaw(sim, String(cl.value));
+      } else if (cl.key !== 'landmark') {
+        const next = { ...s.policy, [cl.key]: cl.value } as Policy;
+        if (typeof cl.value === 'string') applyPolicyChange(sim, next);
+        else s.policy = next;
+      }
     }
     const msg = isDecree
       ? `DECREE SIGNED: "${bill.title}" enacted by executive order!`
@@ -775,6 +845,40 @@ export function runCandidateDay(sim: Simulation) {
       c.credibility = clamp(c.credibility - 0.14);
       sim.log(`BROKEN PROMISE: Voters remember "${pr.label}" went unfulfilled.`, 'politics', c.agentId);
       pushSocialPost(sim, `Still waiting on "${pr.label}"... Classic politician talk.`, 'angry', 'promise');
+    }
+  }
+
+  // Evaluate donor quid-pro-quo contracts
+  for (const don of c.donors ?? []) {
+    if (don.fulfilled != null) continue;
+    const met =
+      (don.metric === 'tax_low' && s.policy.taxRate <= 0.2) ||
+      (don.metric === 'welfare_high' && s.policy.welfare >= 0.55) ||
+      (don.metric === 'zoning_high' && (s.policy.zoningFreedom ?? 0.6) >= 0.75);
+    if (met && c.inOffice) {
+      don.fulfilled = true;
+      c.politicalCapital = clamp(c.politicalCapital + 8, 0, 100);
+    } else if (s.day >= don.expiresDay) {
+      don.fulfilled = false;
+      c.credibility = clamp(c.credibility - 0.08);
+      sim.log(`DONOR BACKLASH: ${don.label} withdrew backing after unmet expectations!`, 'politics');
+    }
+  }
+
+  // Active AI Rivals: rival parties campaign in districts & attack high scandal heat
+  if (s.day % 18 === 0 && s.factions.length >= 2) {
+    const rivals = s.factions.filter(f => f.id !== c.factionId).sort((a, b) => b.strength - a.strength);
+    const rival = rivals[0];
+    if (rival) {
+      const rLeader = sim.agent(rival.leaderId);
+      if (c.scandalHeat > 0.35 && sim.rng.chance(0.5)) {
+        c.credibility = clamp(c.credibility - 0.03);
+        pushSocialPost(sim, `${rLeader?.name ?? rival.name} just blasted ${ag.name} over backroom scandals!`, 'angry', 'campaign');
+      } else if (rival.treasury > 20) {
+        rival.treasury -= 15;
+        rival.strength += 0.25;
+        pushSocialPost(sim, `${rival.name} held a spirited counter-rally ahead of next election.`, 'pos', 'rally');
+      }
     }
   }
 

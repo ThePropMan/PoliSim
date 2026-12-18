@@ -132,6 +132,7 @@ export interface Agent {
   crazeUntil?: number;
   promiseTrust?: number;
   isPlayerCandidate?: boolean;
+  thoughtChain?: string[];
 }
 
 export interface Household {
@@ -145,6 +146,9 @@ export interface Household {
   homeId: number | null;
   income: number;
   arrears: number;
+  lastRentPaid?: number;
+  lastFoodPaid?: number;
+  lastTaxPaid?: number;
 }
 
 export interface Building {
@@ -152,6 +156,14 @@ export interface Building {
   type: BuildingType;
   pos: Vec2;
   size: { w: number; d: number; h: number };
+  /** Yaw angle in radians facing the adjacent street */
+  facing?: number;
+  /** Parcel assembly span (1 = single lot, 2 = merged double-lot, 3 = mega-block) */
+  lotSpan?: number;
+  /** Functional land-use zone */
+  districtZone?: 'civic' | 'cbd' | 'waterfront' | 'residential' | 'industrial' | 'rural';
+  /** True when a private firm went bankrupt and is temporarily boarded up */
+  vacant?: boolean;
   capacity: number;
   ownerKind: Ownership;
   ownerHouseholdId: number | null;
@@ -437,6 +449,24 @@ export interface RoadSegment {
   x2: number;
   z2: number;
   tier: 1 | 2 | 3 | 4;
+  kind?: 'boulevard' | 'arterial' | 'street' | 'lane' | 'quay';
+  n1?: number;
+  n2?: number;
+}
+
+export interface StreetNode {
+  id: number;
+  x: number;
+  z: number;
+  neighbors: number[];
+}
+
+export interface ParcelSlot {
+  x: number;
+  z: number;
+  facing: number;
+  zone: 'civic' | 'cbd' | 'waterfront' | 'residential' | 'industrial' | 'rural';
+  used: boolean;
 }
 
 export type DistrictZoneRule = 'auto' | 'low' | 'mixed' | 'high' | 'park';
@@ -453,6 +483,8 @@ export interface UrbanState {
   landValueGrid: number[];
   pollutionGrid: number[];
   roads: RoadSegment[];
+  streetNodes?: StreetNode[];
+  freeParcels?: ParcelSlot[];
   districtZoning: Record<number, DistrictZoneRule>;
   /** Set of building IDs demolished/redeveloped recently (triggers VFX) */
   recentUpgrades: { buildingId: number; day: number; newTier: number; x: number; z: number }[];
@@ -561,11 +593,18 @@ export interface CampaignPromise {
   status: 'active' | 'kept' | 'broken';
 }
 
+export interface BillClause {
+  title: string;
+  key: keyof Policy | 'absurd_law' | 'landmark';
+  value: number | string;
+}
+
 export interface PendingBill {
   id: string;
   title: string;
   key: keyof Policy | 'absurd_law';
   value: number | string;
+  clauses?: BillClause[];
   yesSeats: number;
   noSeats: number;
   neededSeats: number;
@@ -578,6 +617,17 @@ export interface PendingBill {
     reason: string;
   }[];
   dealsMade: number;
+}
+
+export interface DonorContract {
+  id: string;
+  bloc: 'guild' | 'union' | 'grassroots' | 'backroom';
+  label: string;
+  amount: number;
+  expectation: string;
+  metric: 'tax_low' | 'welfare_high' | 'zoning_high' | 'none';
+  expiresDay: number;
+  fulfilled?: boolean;
 }
 
 export interface DebateState {
@@ -633,6 +683,9 @@ export interface CandidateState {
   promises: CampaignPromise[];
   dossiers: Dossier[];
   cabinet: CabinetMember[];
+  donors?: DonorContract[];
+  districtOffices?: number[];
+  activeRally?: { x: number; z: number; untilDay: number; color: string; districtName: string } | null;
   pendingBill: PendingBill | null;
   debate: DebateState | null;
   protegeId: number | null;
@@ -709,6 +762,7 @@ export interface WorldState {
   /** PoliSim 2.0 subsystems */
   mode?: GameMode;
   spice?: SpiceLevel;
+  sandboxCheats?: boolean;
   urban?: UrbanState;
   tradePartners?: TradePartner[];
   media?: MediaOutlet[];

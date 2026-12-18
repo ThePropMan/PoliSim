@@ -14,6 +14,7 @@ import { genTerrain, isWater, siteQuality, wadeFactor } from './terrain';
 import { updateEnvironmentDay } from './environment';
 import { AgentSoA } from './soa';
 import { createInitialUrban, initUrbanWorld, runUrbanDay } from './urban';
+import { claimUrbanParcel, generatePlanarCity } from './city_graph';
 import { initTradeAndMedia, runMindDay } from './mind';
 import { runEventsDay } from './events';
 import { initCandidate, runCandidateDay } from './candidate';
@@ -323,6 +324,10 @@ export class Simulation {
    * varies by type (tenements crowd in, manors keep their distance).
    */
   takeFreeCell(type?: BuildingType): Vec2 {
+    if (type && type !== 'farm' && type !== 'lumber_camp' && type !== 'mine') {
+      const parcel = claimUrbanParcel(this, type);
+      if (parcel) return parcel.pos;
+    }
     if (this.freeCells.length === 0) this.computeFreeCells();
     if (!type) return this.freeCells.shift()!;
     const w = SITE_WEIGHTS[type] ?? { site: 0, adj: 0.4, dist: 0.4 };
@@ -338,17 +343,6 @@ export class Simulation {
       if (q > bv) { bv = q; bestI = i; }
     }
     return this.freeCells.splice(bestI, 1)[0];
-  }
-
-  /** Choose the index of the best cell for `type` among `cells[start..]`, swapping it to `start`. */
-  private pickSiteCell(type: BuildingType, cells: Vec2[], start: number): number {
-    let best = start, bv = -Infinity;
-    for (let i = start; i < cells.length; i++) {
-      const q = siteQuality(this.state.terrain, type, cells[i]) - ((i - start) / Math.max(1, cells.length - start)) * 0.25 + this.rng.next() * 0.05;
-      if (q > bv) { bv = q; best = i; }
-    }
-    [cells[start], cells[best]] = [cells[best], cells[start]];
-    return start;
   }
 
   addBuilding(type: BuildingType, pos: Vec2, complete = true): Building {
@@ -412,23 +406,7 @@ export class Simulation {
     ];
 
     const reserve = Math.ceil(nHouses * 0.45);
-    const totalNeeded = civic.length + innerTypes.length + outerTypes.length + reserve;
-    const radius = Math.ceil(Math.sqrt(totalNeeded) / 2) + 3;
-    const cells = this.gridCells(radius).filter(c => !isWater(this.state.terrain, c));
-
-    let ci = 0;
-    for (const t of civic) this.addBuilding(t, cells[ci++]);
-
-    const midCount = innerTypes.length + reserve;
-    const midCells = cells.slice(ci, ci + midCount);
-    ci += midCount;
-    const shuffledInner = rng.shuffle([...innerTypes]);
-    for (let i = 0; i < shuffledInner.length; i++) this.addBuilding(shuffledInner[i], midCells[i]);
-
-    const shuffledOuter = rng.shuffle([...outerTypes]);
-    // Resource buildings seek out good sites: farms cluster on fertile soil, mines on
-    // ore deposits, lumber camps in the woods — geography shapes the town's edge
-    for (const t of shuffledOuter) this.addBuilding(t, cells[this.pickSiteCell(t, cells, ci++)]);
+    generatePlanarCity(this, civic, innerTypes, outerTypes, reserve);
     this.computeFreeCells();
 
     // Generate population & households

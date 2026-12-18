@@ -115,8 +115,24 @@ export class VehiclesRenderer {
       const len = Math.hypot(dx, dz) || 1;
       v.t += (v.speed * dt / len) * v.dir;
       if (v.t > 1 || v.t < 0) {
-        v.segIdx = (v.segIdx + 3 + (i % 5)) % roads.length;
-        v.t = v.dir > 0 ? 0 : 1;
+        const endNode = v.t > 1 ? seg.n2 : seg.n1;
+        const connected: { idx: number; dir: 1 | -1 }[] = [];
+        if (endNode != null) {
+          for (let j = 0; j < roads.length; j++) {
+            if (j === v.segIdx) continue;
+            if (roads[j].n1 === endNode) connected.push({ idx: j, dir: 1 });
+            else if (roads[j].n2 === endNode) connected.push({ idx: j, dir: -1 });
+          }
+        }
+        if (connected.length) {
+          const pick = connected[(i + Math.floor(v.speed * 10)) % connected.length];
+          v.segIdx = pick.idx;
+          v.dir = pick.dir;
+          v.t = v.dir > 0 ? 0 : 1;
+        } else {
+          v.dir = (v.dir === 1 ? -1 : 1);
+          v.t = v.dir > 0 ? 0 : 1;
+        }
       }
       const nseg = roads[v.segIdx];
       const ndx = nseg.x2 - nseg.x1;

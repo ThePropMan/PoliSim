@@ -111,10 +111,37 @@ export function runMindDay(sim: Simulation) {
     evaluateCareerAndBusiness(sim, a);
     evaluateResidentialMobility(sim, a);
     evaluateRivalsAndRumors(sim, a);
+    a.thoughtChain = buildThoughtChain(sim, a);
   }
 
   // Update Media Ecosystem, External Trade & Credit Bubble Heat
   if (s.day % 3 === 0) runTradeAndMedia(sim);
+}
+
+function buildThoughtChain(sim: Simulation, a: Agent): string[] {
+  const s = sim.state;
+  const hh = sim.household(a.householdId);
+  const home = sim.building(hh?.homeId);
+  const d = districtAt(sim, a.pos);
+  const chain: string[] = [];
+
+  if (a.needs.food < 0.55) chain.push(`Struggling to afford food (${s.market.prices.food.toFixed(1)}/unit)`);
+  else if (!home) chain.push('Homeless — looking for affordable shelter');
+  else if ((home.landValue ?? 0.4) > 0.72 && (hh?.money ?? 0) < 40) chain.push(`Feeling rent pressure in ${d?.name ?? 'downtown'}`);
+  else if ((hh?.money ?? 0) > 180) chain.push(`Building savings (${Math.round(hh?.money ?? 0)} cash)`);
+  else chain.push(`Living in ${d?.name ?? 'town'} (${a.job.replace('_', ' ')})`);
+
+  if (a.goal) {
+    const pct = Math.round((a.goalProgress ?? 0) * 100);
+    chain.push(`Pursuing goal "${a.goal}" (${pct}% complete)`);
+  }
+
+  const fac = sim.faction(a.votedFor ?? a.factionId);
+  if (a.grievance > 0.55) chain.push(`Angry at leadership (grievance ${Math.round(a.grievance * 100)}%)`);
+  else if (fac) chain.push(`Leaning toward ${fac.name}`);
+  else chain.push(a.approval > 0.55 ? 'Content with current direction' : 'Undecided swing voter');
+
+  return chain;
 }
 
 /** Track & reward/frustrate personal life goals. */

@@ -1,8 +1,8 @@
 import { Rng, clamp } from './rng';
 import type { TerrainMap, Vec2 } from './types';
 
-export const TERRAIN_SIZE = 72;
-export const TERRAIN_CELL = 8; // world units per terrain cell
+export const TERRAIN_SIZE = 144;
+export const TERRAIN_CELL = 4; // world units per terrain cell (4m resolution eliminates jagged river puddles)
 /** World-space half-extent covered by the terrain field. */
 export const TERRAIN_HALF = (TERRAIN_SIZE * TERRAIN_CELL) / 2; // 288
 
@@ -30,12 +30,8 @@ function noiseField(rng: Rng, size: number, cells: number): number[] {
   return out;
 }
 
-/**
- * Generate the terrain for a new world. Deterministic: call with a dedicated Rng
- * (seed XORed so terrain doesn't consume the main simulation stream).
- */
-/** Distance from point p to a polyline; also returns param t of nearest segment end. */
-function distToPolyline(p: Vec2, line: Vec2[]): number {
+/** Distance from point p to a polyline. */
+export function distToPolyline(p: Vec2, line: Vec2[]): number {
   let best = Infinity;
   for (let i = 0; i < line.length - 1; i++) {
     const a = line[i], b = line[i + 1];
@@ -58,29 +54,28 @@ export function genTerrain(rng: Rng): TerrainMap {
   const s2 = noiseField(rng, n, 23);
   const oreN = noiseField(rng, n, 6);
   const forN = noiseField(rng, n, 8);
-  // Some worlds are flat farmland, others genuinely hilly — relief varies per seed
-  const relief = rng.range(0.7, 1.65);
+  const relief = rng.range(0.7, 1.6);
 
-  // --- river: a meandering channel entering and leaving the map -----------------
+  // --- river: a smooth continuous meandering channel entering and leaving the map ---
   const river: Vec2[] = [];
-  if (rng.chance(0.85)) {
+  if (rng.chance(0.92)) {
     const a0 = rng.range(0, Math.PI * 2);
-    const a1 = a0 + Math.PI + rng.range(-1.15, 1.15); // roughly opposite bank
+    const a1 = a0 + Math.PI + rng.range(-0.95, 0.95);
     const R = TERRAIN_HALF - 4;
     const sx = Math.cos(a0) * R, sz = Math.sin(a0) * R;
     const ex = Math.cos(a1) * R, ez = Math.sin(a1) * R;
     const chordLen = Math.hypot(ex - sx, ez - sz) || 1;
-    const nx = -(ez - sz) / chordLen, nz = (ex - sx) / chordLen; // unit normal to chord
+    const nx = -(ez - sz) / chordLen, nz = (ex - sx) / chordLen;
     const phase = rng.range(0, Math.PI * 2);
-    const bend = rng.range(-55, 55); // overall bow so the river skirts the centre
-    const segs = 48;
+    const bend = rng.range(-48, 48);
+    const segs = 96;
     for (let i = 0; i <= segs; i++) {
       const u = i / segs;
       let x = sx + (ex - sx) * u, z = sz + (ez - sz) * u;
-      const meander = Math.sin(u * Math.PI * 2.4 + phase) * 24 + bend * Math.sin(u * Math.PI);
+      const meander = Math.sin(u * Math.PI * 2.2 + phase) * 20 + bend * Math.sin(u * Math.PI);
       x += nx * meander; z += nz * meander;
       const dc = Math.hypot(x, z);
-      if (dc < 36) { const k = 36 / dc; x *= k; z *= k; } // never flood the plaza
+      if (dc < 46) { const k = 46 / dc; x *= k; z *= k; } // skirt cleanly outside central Capitol plaza
       river.push({ x, z });
     }
   }
@@ -92,19 +87,26 @@ export function genTerrain(rng: Rng): TerrainMap {
       const wx = (x + 0.5) * TERRAIN_CELL - TERRAIN_HALF;
       const wz = (y + 0.5) * TERRAIN_CELL - TERRAIN_HALF;
       const dist = Math.hypot(wx, wz);
-      const height = h1[i] * 0.58 + h2[i] * 0.28 + h3[i] * 0.14; // 0..1
-      // Flatten the town core so streets stay level; hills rise toward the edges
-      const flat = clamp((dist - 70) / 160);
-      const ridge = Math.abs(ridgeN[i] - 0.5) * 2; // 0 at valley line, 1 at ridge line
+      const height = h1[i] * 0.58 + h2[i] * 0.28 + h3[i] * 0.14;
+      const flat = clamp((dist - 78) / 160);
+      const ridge = Math.abs(ridgeN[i] - 0.5) * 2;
       let h = (height - 0.55) * 6 * flat * relief + ridge * ridge * 5 * flat * flat * relief;
-      let water = height < 0.1 + 0.13 * clamp((dist - 90) / 160) ? 1 : 0;
+      let water = height < 0.08 + 0.12 * clamp((dist - 110) / 150) ? 1 : 0;
       let soil = clamp(s1[i] * 0.62 + s2[i] * 0.38 + 0.08);
-      // River channel: carve the bed, enrich the banks (alluvial soil)
       if (river.length > 1) {
         const d = distToPolyline({ x: wx, z: wz }, river);
-        const half = 5.2 + Math.sin(wx * 0.05 + wz * 0.03) * 1.8;
-        if (d < half) { water = 1; h = Math.min(h, -1.05 - (1 - d / half) * 0.5); }
-        else if (d < half + 14) soil = clamp(soil + (1 - (d - half) / 14) * 0.35);
+        const half = 7.8 + Math.sin(wx * 0.04 + wz * 0.03) * 1.4;
+        if (d < half) {
+          water = 1;
+          h = Math.min(h, -1.35 - (1 - d / half) * 0.75);
+        } else if (d < half + 5.5) {
+          // Smooth riverbank transition slope
+          const bankT = (d - half) / 5.5;
+          h = h * bankT - 0.45 * (1 - bankT);
+          soil = clamp(soil + 0.35);
+        } else if (d < half + 18) {
+          soil = clamp(soil + (1 - (d - half) / 18) * 0.32);
+        }
       }
       t.height.push(h);
       t.soil.push(soil);
@@ -114,14 +116,14 @@ export function genTerrain(rng: Rng): TerrainMap {
     }
   }
 
-  // --- bridges: a few crossing points where streets would naturally meet the river
+  // --- bridges: crossing points aligned where avenues cross the river
   if (river.length > 1) {
     const picks = river
-      .filter(p => { const d = Math.hypot(p.x, p.z); return d > 38 && d < 150; })
+      .filter(p => { const d = Math.hypot(p.x, p.z); return d > 44 && d < 145; })
       .sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z));
     for (const p of picks) {
       if (t.bridges!.length >= 3) break;
-      if (t.bridges!.every(q => Math.hypot(q.x - p.x, q.z - p.z) > 55)) t.bridges!.push({ ...p });
+      if (t.bridges!.every(q => Math.hypot(q.x - p.x, q.z - p.z) > 62)) t.bridges!.push({ ...p });
     }
   }
   return t;

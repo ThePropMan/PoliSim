@@ -1,6 +1,7 @@
 import type { Simulation } from './simulation';
 import type { Activity, Agent, Building, Vec2 } from './types';
 import { wadeFactor } from './terrain';
+import { nextStreetTarget } from './city_graph';
 
 const SPEED = 9.5;
 
@@ -14,13 +15,13 @@ function spotIn(b: Building, id: number, outside = false): Vec2 {
   const u = hash2(id, b.id) - 0.5, v = hash2(b.id, id * 7 + 3) - 0.5;
   if (outside) {
     const ang = (u + 0.5) * Math.PI * 2;
-    const r = Math.max(b.size.w, b.size.d) * 0.5 + 0.8 + (v + 0.5) * 1.2;
+    const r = Math.max(b.size.w, b.size.d) * 0.5 + 0.9 + (v + 0.5) * 1.2;
     return { x: b.pos.x + Math.cos(ang) * r, z: b.pos.z + Math.sin(ang) * r };
   }
   return { x: b.pos.x + u * b.size.w * 0.85, z: b.pos.z + v * b.size.d * 0.85 };
 }
 
-const OPEN_TYPES = new Set(['farm', 'lumber_camp', 'mine', 'plaza', 'market', 'yard', 'monument']);
+const OPEN_TYPES = new Set(['farm', 'lumber_camp', 'mine', 'plaza', 'market', 'yard', 'monument', 'park']);
 
 export function isWorkingJob(job: Agent['job']) {
   return job !== 'child' && job !== 'student' && job !== 'retired' && job !== 'unemployed';
@@ -37,6 +38,8 @@ export function updateAgentHour(sim: Simulation, a: Agent) {
   let act: Activity = 'leisure';
   let b: Building | undefined;
 
+  const activeRally = s.candidate?.activeRally && s.candidate.activeRally.untilDay >= s.day ? s.candidate.activeRally : null;
+
   if (a.jailedUntil > s.day) {
     act = 'jailed';
     b = sim.buildingsOf('prison')[0] ?? sim.buildingsOf('guardhouse')[0] ?? plaza;
@@ -50,8 +53,21 @@ export function updateAgentHour(sim: Simulation, a: Agent) {
     faction && a.age >= 16 && a.commitment > 0.25 &&
     ((faction.protestToday && h >= 16 && h <= 20) || (faction.strikeToday && h >= 8 && h <= 20))
   ) {
-    act = faction.strikeToday && h < 16 ? 'strike' : 'protest';
-    b = plaza;
+    const striking = faction.strikeToday && h < 16;
+    act = striking ? 'strike' : 'protest';
+    // Strikes form physical picket lines right outside the worker's own factory/mine/workshop!
+    b = striking && a.workplaceId != null ? (sim.building(a.workplaceId) ?? plaza) : plaza;
+  } else if (
+    activeRally && h >= 15 && h <= 20 && a.age >= 18 &&
+    (a.factionId === s.candidate?.factionId || hash2(a.id, s.day) < 0.14)
+  ) {
+    act = 'leisure';
+    const ang = hash2(a.id, 71) * Math.PI * 2;
+    const rad = 3.2 + hash2(71, a.id) * 5.2;
+    a.activity = 'leisure';
+    a.targetBuildingId = null;
+    a.target = { x: activeRally.x + Math.cos(ang) * rad, z: activeRally.z + Math.sin(ang) * rad };
+    return;
   } else if (a.job === 'child') {
     const school = sim.buildingsOf('school')[0];
     if (a.age < 6) { act = 'home'; b = home ?? plaza; }
@@ -68,7 +84,6 @@ export function updateAgentHour(sim: Simulation, a: Agent) {
     h >= 17 && h < 17 + Math.ceil(s.plan.queueHours) &&
     hash2(a.id, s.day + h) < 0.45
   ) {
-    // Ration queues in planned economies with shortages
     act = 'queue';
     b = sim.buildingsOf('warehouse')[0] ?? sim.buildingsOf('market')[0] ?? plaza;
   }
@@ -76,7 +91,6 @@ export function updateAgentHour(sim: Simulation, a: Agent) {
   if (act === 'leisure' || !b) {
     const roll = hash2(a.id, s.day * 3 + Math.floor(h / 3));
     const introvert = 1 - a.personality.E;
-    // Foul weather keeps people indoors — storms and snow empty the streets
     const foul = s.weather.kind === 'storm' || s.weather.kind === 'snow' || s.weather.kind === 'rain';
     if (foul && roll < (s.weather.kind === 'storm' ? 0.75 : 0.45) && act !== 'protest' && act !== 'strike') {
       a.activity = act === 'leisure' || !b ? 'home' : act;
@@ -88,6 +102,7 @@ export function updateAgentHour(sim: Simulation, a: Agent) {
     const theaters = sim.buildingsOf('theater');
     const taverns = sim.buildingsOf('tavern');
     const markets = sim.buildingsOf('market');
+    const parks = sim.buildingsOf('park');
 
     if (s.culture.festivalDaysLeft > 0 && h >= 15 && h <= 21) {
       act = 'culture';
@@ -104,6 +119,9 @@ export function updateAgentHour(sim: Simulation, a: Agent) {
     } else if ((a.needs.food < 0.5 || roll < 0.14) && markets.length) {
       act = 'leisure';
       b = markets[0];
+    } else if (parks.length > 0 && roll < 0.25) {
+      act = 'leisure';
+      b = parks[a.id % parks.length];
     } else if (roll < 0.22 + 0.25 * a.personality.E) {
       act = 'leisure';
       b = plaza;
@@ -120,13 +138,19 @@ export function updateAgentHour(sim: Simulation, a: Agent) {
   if (b && a.targetBuildingId !== b.id) {
     a.targetBuildingId = b.id;
     const outside = !OPEN_TYPES.has(b.type) && (act === 'leisure' || act === 'worship' || act === 'culture' || act === 'queue' || act === 'protest' || act === 'strike' || act === 'jailed' || act === 'work');
-    a.target = act === 'protest' || act === 'strike' ? tightSpot(b, a.id) : act === 'queue' ? queueSpot(b, a.id) : spotIn(b, a.id, outside);
+    a.target = act === 'protest' ? tightSpot(b, a.id) : act === 'strike' ? picketSpot(b, a.id) : act === 'queue' ? queueSpot(b, a.id) : spotIn(b, a.id, outside);
   }
 }
 
 function tightSpot(b: Building, id: number): Vec2 {
   const u = hash2(id, 99) - 0.5, v = hash2(99, id) - 0.5;
   return { x: b.pos.x + u * 7, z: b.pos.z + v * 7 };
+}
+
+function picketSpot(b: Building, id: number): Vec2 {
+  const ang = hash2(id, 53) * Math.PI * 2;
+  const r = Math.max(b.size.w, b.size.d) * 0.62 + 1.2;
+  return { x: b.pos.x + Math.cos(ang) * r, z: b.pos.z + Math.sin(ang) * r };
 }
 
 function queueSpot(b: Building, id: number): Vec2 {
@@ -140,10 +164,13 @@ const WEATHER_SPEED: Record<string, number> = {
 };
 
 export function moveAgent(sim: Simulation, a: Agent) {
-  const dx = a.target.x - a.pos.x, dz = a.target.z - a.pos.z;
+  const nodes = sim.state.urban?.streetNodes;
+  const wp = nodes && nodes.length >= 4 ? nextStreetTarget(nodes, a.pos, a.target) : a.target;
+  const dx = wp.x - a.pos.x, dz = wp.z - a.pos.z;
   const d = Math.hypot(dx, dz);
-  if (d < 0.01) return;
-  const step = Math.min(d, SPEED * (WEATHER_SPEED[sim.state.weather.kind] ?? 1) * wadeFactor(sim.state.terrain, a.pos));
+  if (d < 0.05) return;
+  const transitBonus = sim.buildingsOf('transit').length ? 1.15 : 1.0;
+  const step = Math.min(d, SPEED * transitBonus * (WEATHER_SPEED[sim.state.weather.kind] ?? 1) * wadeFactor(sim.state.terrain, a.pos));
   a.pos.x += (dx / d) * step;
   a.pos.z += (dz / d) * step;
 }

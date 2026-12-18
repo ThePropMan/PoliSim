@@ -155,22 +155,35 @@ export function pollutionAt(urban: UrbanState | undefined, pos: Vec2): number {
   return urban.pollutionGrid[gridIndexOf(pos)] ?? 0;
 }
 
-/** Seed initial realistic urban morphology (tiers, styles, roads, parks/transit for bigger cities). */
+/** Seed initial realistic urban morphology (tiers, styles, parks/transit for bigger cities) while preserving the planar street graph. */
 export function initUrbanWorld(sim: Simulation) {
   const s = sim.state;
   const eraMode = s.config.eraMode ?? 'dynamic';
-  s.urban = createInitialUrban(eraMode, s.config.population);
+  const prevUrban = s.urban;
+  const baseUrban = createInitialUrban(eraMode, s.config.population);
+  if (prevUrban && prevUrban.roads?.length) {
+    baseUrban.roads = prevUrban.roads;
+    baseUrban.streetNodes = prevUrban.streetNodes;
+    baseUrban.freeParcels = prevUrban.freeParcels;
+  }
+  s.urban = baseUrban;
   const era = s.urban.era;
   const maxT = maxTierForEra(era);
 
   // Add a civic park and transit hub for larger or modern settlements
   if (s.config.population >= 300 || era === 'modern' || era === 'metropolis') {
     const pCell = sim.takeFreeCell('park');
-    if (pCell) sim.addBuilding('park', pCell, true);
+    if (pCell) {
+      const pk = sim.addBuilding('park', pCell, true);
+      pk.districtZone = 'civic';
+    }
   }
   if (s.config.population >= 600 || era === 'modern' || era === 'metropolis') {
     const tCell = sim.takeFreeCell('transit');
-    if (tCell) sim.addBuilding('transit', tCell, true);
+    if (tCell) {
+      const tr = sim.addBuilding('transit', tCell, true);
+      tr.districtZone = 'cbd';
+    }
   }
 
   recomputeUrbanFields(sim);
@@ -185,15 +198,14 @@ export function initUrbanWorld(sim: Simulation) {
     let tier = 1;
     if (UPGRADEABLE_TYPES.has(b.type)) {
       if (era === 'metropolis') {
-        tier = dist < 28 ? Math.min(5, b.type === 'bank' || b.type === 'tenement' ? 5 : 4) : dist < 55 ? 3 : dist < 85 ? 2 : 1;
+        tier = dist < 34 ? Math.min(5, b.type === 'bank' || b.type === 'tenement' ? 5 : 4) : dist < 64 ? 3 : dist < 96 ? 2 : 1;
       } else if (era === 'modern') {
-        tier = dist < 26 ? 4 : dist < 50 ? 3 : dist < 80 ? 2 : 1;
+        tier = dist < 30 ? 4 : dist < 56 ? 3 : dist < 86 ? 2 : 1;
       } else if (era === 'industrial') {
-        tier = dist < 28 ? 3 : dist < 55 ? 2 : 1;
+        tier = dist < 32 ? 3 : dist < 62 ? 2 : 1;
       } else {
-        tier = dist < 24 && (b.type === 'tenement' || b.type === 'townhall' || b.type === 'bank') ? 2 : 1;
+        tier = dist < 28 && (b.type === 'tenement' || b.type === 'townhall' || b.type === 'bank') ? 2 : 1;
       }
-      // Subtle organic jitter so skylines have natural peaks rather than flat plateaus
       if (tier >= 2 && sim.rng.chance(0.28)) tier = Math.max(1, tier - 1);
       if (lv > 0.72 && tier < maxT && sim.rng.chance(0.35)) tier++;
     }
@@ -202,6 +214,11 @@ export function initUrbanWorld(sim: Simulation) {
       const m = tierMetrics(b.type, tier);
       b.size.h = m.h;
       b.floors = m.floors;
+      if (tier >= 4) {
+        b.lotSpan = 2;
+        b.size.w = Math.min(10.5, b.size.w * 1.38);
+        b.size.d = Math.min(9.5, b.size.d * 1.24);
+      }
       if (b.type === 'house' || b.type === 'tenement' || b.type === 'manor') {
         b.capacity = Math.max(b.capacity, m.cap);
       }
@@ -284,70 +301,35 @@ export function recomputeUrbanFields(sim: Simulation) {
   for (const b of s.buildings) b.landValue = lv[gridIndexOf(b.pos)];
 }
 
-/** Build a clean, realistic urban road graph connecting blocks, civic hub, and river bridges. */
+/** Upgrade planar road tiers smoothly as eras advance and land values rise (and generate fallback roads for legacy saves). */
 export function rebuildRoads(sim: Simulation) {
   const s = sim.state;
   if (!s.urban) return;
   const u = s.urban;
-  const roads: RoadSegment[] = [];
-  const seen = new Set<string>();
   const eraIdx = eraIndex(u.era);
 
-  const addSeg = (x1: number, z1: number, x2: number, z2: number, tier: 1 | 2 | 3 | 4) => {
-    const ax = Math.round(x1 * 2) / 2, az = Math.round(z1 * 2) / 2;
-    const bx = Math.round(x2 * 2) / 2, bz = Math.round(z2 * 2) / 2;
-    if (ax === bx && az === bz) return;
-    const k = ax < bx || (ax === bx && az < bz) ? `${ax},${az}|${bx},${bz}` : `${bx},${bz}|${ax},${az}`;
-    if (seen.has(k)) return;
-    seen.add(k);
-    roads.push({ x1: ax, z1: az, x2: bx, z2: bz, tier });
-  };
-
-  // Determine road tier from era + local land value
-  const tierFor = (x: number, z: number, arterial = false): 1 | 2 | 3 | 4 => {
-    const lv = landValueAt(u, { x, z });
-    const base = eraIdx === 0 ? 1 : eraIdx === 1 ? 2 : eraIdx === 2 ? 3 : 4;
-    if (arterial) return clamp(base, 2, 4) as 1 | 2 | 3 | 4;
-    if (lv > 0.72) return clamp(base, 2, 4) as 1 | 2 | 3 | 4;
-    if (lv > 0.45) return clamp(Math.min(base, 3), 1, 3) as 1 | 2 | 3 | 4;
-    return clamp(Math.min(base, 2), 1, 2) as 1 | 2 | 3 | 4;
-  };
-
-  // Connect nearby buildings that sit on orthogonal grid neighbors (creating clean urban blocks)
-  const bMap = new Map<string, Building>();
-  for (const b of s.buildings) {
-    if (b.type === 'farm' || b.type === 'lumber_camp' || b.type === 'mine') continue;
-    bMap.set(`${Math.round(b.pos.x / 9.5)},${Math.round(b.pos.z / 9.5)}`, b);
-  }
-  for (const [key, b] of bMap) {
-    const [gx, gz] = key.split(',').map(Number);
-    // Offset streets cleanly between building lots (+4.75 half-cell)
-    const sx = b.pos.x + 4.75, sz = b.pos.z + 4.75;
-    if (bMap.has(`${gx + 1},${gz}`)) {
-      const arterial = Math.abs(gz) <= 1;
-      addSeg(b.pos.x - 4.75, sz, b.pos.x + 4.75, sz, tierFor(b.pos.x, sz, arterial));
+  if (u.roads.length > 0) {
+    for (const r of u.roads) {
+      if (r.kind === 'lane') { r.tier = eraIdx >= 2 ? 2 : 1; continue; }
+      const mx = (r.x1 + r.x2) * 0.5, mz = (r.z1 + r.z2) * 0.5;
+      const lv = landValueAt(u, { x: mx, z: mz });
+      if (r.kind === 'boulevard') r.tier = clamp(eraIdx + 2, 2, 4) as 1 | 2 | 3 | 4;
+      else if (r.kind === 'arterial') r.tier = clamp(eraIdx + 1, 2, 4) as 1 | 2 | 3 | 4;
+      else r.tier = clamp((lv > 0.65 ? eraIdx + 1 : eraIdx), 1, 3) as 1 | 2 | 3 | 4;
     }
-    if (bMap.has(`${gx},${gz + 1}`)) {
-      const arterial = Math.abs(gx) <= 1;
-      addSeg(sx, b.pos.z - 4.75, sx, b.pos.z + 4.75, tierFor(sx, b.pos.z, arterial));
-    }
+    return;
   }
 
-  // Main cardinal avenues through the civic center out to bridges/edges
-  const maxR = Math.min(130, Math.max(48, Math.sqrt(s.buildings.length) * 9));
-  const step = 19;
+  // Fallback for migrated legacy v9 saves without planar roads
+  const roads: RoadSegment[] = [];
+  const maxR = Math.min(110, Math.max(48, Math.sqrt(s.buildings.length) * 8));
+  const step = 26;
   for (let d = -maxR; d < maxR; d += step) {
     const next = Math.min(maxR, d + step);
     const mx = (d + next) * 0.5;
-    if (!isWater(s.terrain, { x: mx, z: 4.75 })) addSeg(d, 4.75, next, 4.75, tierFor(mx, 4.75, true));
-    if (!isWater(s.terrain, { x: 4.75, z: mx })) addSeg(4.75, d, 4.75, next, tierFor(4.75, mx, true));
+    if (!isWater(s.terrain, { x: mx, z: 0 })) roads.push({ x1: d, z1: 0, x2: next, z2: 0, tier: 3, kind: 'boulevard' });
+    if (!isWater(s.terrain, { x: 0, z: mx })) roads.push({ x1: 0, z1: d, x2: 0, z2: next, tier: 3, kind: 'boulevard' });
   }
-
-  // Connect river bridges to the plaza
-  for (const br of s.terrain.bridges ?? []) {
-    addSeg(4.75, 4.75, br.x, br.z, tierFor(br.x, br.z, true));
-  }
-
   u.roads = roads;
 }
 
@@ -481,12 +463,32 @@ function evaluateVerticalUpgrades(sim: Simulation) {
       else s.gov.treasury += cost; // no money leak
     }
 
-    // Apply vertical upgrade!
+    // Apply vertical upgrade + Parcel Assembly for Tier 3+!
     const m = tierMetrics(b.type, nextTier);
     b.tier = nextTier;
     b.floors = m.floors;
     b.size.h = m.h;
     b.capacity = Math.max(b.capacity, m.cap);
+    if (nextTier >= 3 && (b.lotSpan ?? 1) < 2) {
+      b.lotSpan = 2;
+      b.size.w = Math.min(10.5, b.size.w * 1.38);
+      b.size.d = Math.min(9.5, b.size.d * 1.24);
+      // Absorb an adjacent low-tier house lot if nearby so towers sit on assembled blocks
+      const neighbor = s.buildings.find(nb =>
+        nb.id !== b.id && nb.complete && nb.type === 'house' && (nb.tier ?? 1) <= 1 &&
+        Math.hypot(nb.pos.x - b.pos.x, nb.pos.z - b.pos.z) < 13.5,
+      );
+      if (neighbor) {
+        for (const hid of [...neighbor.residents]) {
+          const hh = sim.household(hid);
+          if (hh) sim.moveIn(hh, b);
+        }
+        const nIdx = s.buildings.indexOf(neighbor);
+        if (nIdx >= 0) s.buildings.splice(nIdx, 1);
+        sim.buildingMap.delete(neighbor.id);
+        sim.invalidateBuildings();
+      }
+    }
     b.condition = 1.0;
     b.style = resolveBuildingStyle(sim, b);
     u.upgradesCount++;

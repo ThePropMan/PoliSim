@@ -74,12 +74,12 @@ export class WorldRenderer {
 
   constructor(private container: HTMLElement, sim: Simulation) {
     this.sim = sim;
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.05;
     container.appendChild(this.renderer.domElement);
 
     this.camera = new THREE.PerspectiveCamera(42, 1, 0.5, 2200);
@@ -145,11 +145,11 @@ export class WorldRenderer {
     this.plazaGlow.position.y = 0.2;
     this.scene.add(this.plazaGlow);
 
-    // Selective soft Bloom for warm night windows, fireworks & golden statues
+    // Selective soft Bloom (engaged only at dusk/night so daytime stays crisp 60 FPS)
     try {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.28, 0.55, 0.86);
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.24, 0.5, 0.88);
       this.composer.addPass(this.bloomPass);
     } catch {
       this.composer = null;
@@ -285,12 +285,18 @@ export class WorldRenderer {
     }
 
     this.controls.update();
-    if (this.bloomEnabled && this.composer) {
-      if (this.bloomPass) this.bloomPass.strength = 0.16 + night * 0.34;
+    if (this.bloomEnabled && this.composer && night > 0.25) {
+      if (this.bloomPass) this.bloomPass.strength = (night - 0.25) * 0.42;
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);
     }
+  }
+
+  /** Render synchronously into the canvas right before exporting a Share Card PNG. */
+  captureSnapshot(): HTMLCanvasElement {
+    this.renderer.render(this.scene, this.camera);
+    return this.renderer.domElement;
   }
 
   private updateSelection() {
