@@ -15,12 +15,13 @@ export type Job =
   | 'healer' | 'teacher' | 'scholar' | 'guard' | 'official' | 'priest' | 'artist';
 
 export type BuildingType =
-  | 'house' | 'tenement' | 'manor'
+  | 'shanty' | 'house' | 'tenement' | 'manor'
   | 'farm' | 'mill' | 'bakery' | 'lumber_camp' | 'mine'
   | 'workshop' | 'smithy' | 'tailor_shop' | 'factory' | 'warehouse'
   | 'market' | 'bank' | 'tavern' | 'theater'
   | 'clinic' | 'school' | 'university' | 'temple'
-  | 'townhall' | 'guardhouse' | 'prison' | 'yard' | 'plaza' | 'monument';
+  | 'townhall' | 'guardhouse' | 'prison' | 'yard' | 'plaza' | 'monument'
+  | 'park' | 'transit' | 'statue';
 
 export type Activity =
   | 'sleep' | 'commute' | 'work' | 'leisure' | 'school' | 'worship' | 'culture'
@@ -30,6 +31,17 @@ export type Ownership = 'private' | 'collective' | 'state';
 export type Allocation = 'market' | 'planned' | 'commons';
 export type Governance = 'none' | 'council' | 'democracy' | 'autocracy' | 'monarchy';
 export type ElectoralSystem = 'fptp' | 'pr' | 'runoff';
+
+export type GameMode = 'sandbox' | 'candidate' | 'scenario' | 'chaos';
+export type SpiceLevel = 'serious' | 'standard' | 'chaos';
+export type EraId = 'pastoral' | 'industrial' | 'modern' | 'metropolis';
+export type EraMode = 'dynamic' | EraId;
+export type HatOverride = 'none' | 'tophat' | 'beret' | 'cone' | 'tinfoil' | 'crown';
+export type BuildingStyle = 'classic' | 'brutalist' | 'glass' | 'gilded' | 'eco' | 'slum';
+
+export type LifeGoal =
+  | 'business' | 'homeowner' | 'elite' | 'office' | 'union'
+  | 'family' | 'artist' | 'quiet' | 'wealth' | 'crank';
 
 export type PlanningStrategy =
   | 'balanced'
@@ -58,7 +70,7 @@ export interface Needs {
   purpose: number; culture: number;
 }
 
-export interface Memory { day: number; text: string }
+export interface Memory { day: number; text: string; tag?: string }
 
 export interface Agent {
   id: number;
@@ -86,10 +98,12 @@ export interface Agent {
   parents: number[];
   children: number[];
   friends: number[];
+  rivals?: number[];
   factionId: number | null;
   commitment: number;
   /** Party identification: the faction this voter backed last election — losers keep a floor. */
   votedFor?: number;
+  voteReason?: string;
   activity: Activity;
   pos: Vec2;
   target: Vec2;
@@ -106,6 +120,18 @@ export interface Agent {
   /** Recently recovered: immune until this day. */
   immuneUntil?: number;
   causeOfDeath?: string;
+  /** Deep citizen mind & visual individuality */
+  goal?: LifeGoal;
+  goalProgress?: number;
+  protestThreshold?: number;
+  legendTag?: string;
+  skinTone?: number;
+  hairColor?: number;
+  hat?: string;
+  crazeId?: string;
+  crazeUntil?: number;
+  promiseTrust?: number;
+  isPlayerCandidate?: boolean;
 }
 
 export interface Household {
@@ -143,6 +169,16 @@ export interface Building {
   wage: number;
   output: number;
   quota: number;
+  /** Urban morphology & vertical redevelopment (PoliSim 2.0) */
+  tier?: number;
+  floors?: number;
+  landValue?: number;
+  redevPressure?: number;
+  upgrading?: boolean;
+  style?: BuildingStyle;
+  builtDay?: number;
+  statueScale?: number;
+  customName?: string;
 }
 
 export interface Faction {
@@ -204,6 +240,12 @@ export interface Policy {
   moneyPrinting: number;
   culturalSubsidy: number;
   religiousFreedom: number;
+  /** Urban, trade & novelty policy levers (PoliSim 2.0) */
+  zoningFreedom?: number;
+  tariffs?: number;
+  greenRegulation?: number;
+  absurdLaws?: string[];
+  mandatoryHat?: HatOverride;
 }
 
 export interface Culture {
@@ -263,6 +305,10 @@ export interface Government {
   lastConcession?: number;
   /** Smoothed per-capita *income* inequality — what people actually feel day to day. */
   incomeGini?: number;
+  /** Custom user-editable city/currency/paper names */
+  cityName?: string;
+  currencyName?: string;
+  newspaperName?: string;
 }
 
 export interface Market {
@@ -284,6 +330,9 @@ export interface Market {
   moneySupply: number;
   totalPrivateDebt: number;
   defaultCount: number;
+  /** Speculative asset bubble heat (0..1) */
+  bubbleHeat?: number;
+  tradeBalance?: number;
 }
 
 export interface PlanState {
@@ -324,6 +373,9 @@ export interface StatSample {
   totalDebt: number;
   shortage: number;
   cohesion: number;
+  avgLandValue?: number;
+  maxFloors?: number;
+  techLevel?: number;
 }
 
 export type EventKind = 'info' | 'birth' | 'death' | 'politics' | 'unrest' | 'economy' | 'crime' | 'culture';
@@ -336,51 +388,277 @@ export type SceneKind =
 /** Optional cinematic payload attached to dramatic events (rendered by the HUD, ignored headless). */
 export interface Scene {
   kind: SceneKind;
-  /** Primary colour (protagonist faction / winner). */
   color?: string;
-  /** Secondary colour (opponent / old regime). */
   color2?: string;
-  /** Crowd size or casualty count hint. */
   n?: number;
-  /** Vote shares etc. for chart-style scenes. */
   bars?: { color: string; value: number; label: string }[];
+  pos?: Vec2;
 }
 
-export interface SimEvent { day: number; hour: number; text: string; kind: EventKind; agentId?: number; scene?: Scene }
+export interface SimEvent {
+  day: number;
+  hour: number;
+  text: string;
+  kind: EventKind;
+  agentId?: number;
+  scene?: Scene;
+  pos?: Vec2;
+}
 
 /** Coarse heightfield + resource overlay, generated from the world seed.
  *  All arrays are `size*size`, row-major; `cellSize` is world units per cell. */
 export interface TerrainMap {
   size: number;
   cellSize: number;
-  /** Height offset per cell in world units (negative = low ground). */
   height: number[];
-  /** 0..1 farm fertility. */
   soil: number[];
-  /** 0..1 ore deposit (depletes as mines work it). */
   ore: number[];
-  /** 0..1 forest density (depletes/regrows as lumber camps work). */
   forest: number[];
-  /** 1 = water (unbuildable), 0 = land. */
   water: number[];
-  /** Meandering river polyline in world coordinates (absent on legacy saves). */
   river?: Vec2[];
-  /** Bridge crossing points on the river. */
   bridges?: Vec2[];
 }
 
-/** A passing social current — a rumour, panic, craze or revival that tugs public
- *  opinion along one or more belief axes for a while, then fades. */
 export interface Current {
   id: string;
   label: string;
-  /** Target-space pull per axis while the current runs. */
   econ: number;
   auth: number;
   trad: number;
-  /** Grievance pressure on the susceptible while active. */
   grievance: number;
   daysLeft: number;
+  spicy?: boolean;
+}
+
+/** Dynamic road segment connecting urban parcels & districts. */
+export interface RoadSegment {
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  tier: 1 | 2 | 3 | 4;
+}
+
+export type DistrictZoneRule = 'auto' | 'low' | 'mixed' | 'high' | 'park';
+
+export interface UrbanState {
+  era: EraId;
+  eraMode: EraMode;
+  techLevel: number;
+  avgLandValue: number;
+  skylineMaxFloors: number;
+  upgradesCount: number;
+  /** Coarse 24x24 land-value & pollution fields over the built world */
+  gridSize: number;
+  landValueGrid: number[];
+  pollutionGrid: number[];
+  roads: RoadSegment[];
+  districtZoning: Record<number, DistrictZoneRule>;
+  /** Set of building IDs demolished/redeveloped recently (triggers VFX) */
+  recentUpgrades: { buildingId: number; day: number; newTier: number; x: number; z: number }[];
+}
+
+export interface TradePartner {
+  id: string;
+  name: string;
+  relation: number;
+  demandGood: Good;
+  supplyGood: Good;
+  priceMult: number;
+  embargo: boolean;
+}
+
+export interface MediaOutlet {
+  id: string;
+  name: string;
+  kind: 'broadsheet' | 'state' | 'tabloid' | 'samizdat' | 'social';
+  slant: Beliefs;
+  reach: number;
+  credibility: number;
+}
+
+export interface DilemmaOption {
+  id: string;
+  label: string;
+  summary: string;
+  tags: string[];
+  cost?: number;
+}
+
+export interface ActiveDilemma {
+  id: string;
+  defId: string;
+  title: string;
+  category: 'crisis' | 'policy' | 'scandal' | 'urban' | 'spicy' | 'foreign';
+  body: string;
+  day: number;
+  options: DilemmaOption[];
+  targetPos?: Vec2;
+  spicy?: boolean;
+  meta?: Record<string, string | number>;
+}
+
+export interface SocialPost {
+  id: number;
+  day: number;
+  hour: number;
+  authorId: number;
+  handle: string;
+  authorName: string;
+  role: string;
+  text: string;
+  likes: number;
+  tag: string;
+  factionColor?: string;
+  sentiment: 'pos' | 'neg' | 'funny' | 'angry';
+}
+
+export interface ElectionBroadcast {
+  day: number;
+  year: number;
+  regimeName: string;
+  turnout: number;
+  winnerId: number | null;
+  winnerName: string;
+  winnerColor: string;
+  leaderName: string;
+  margin: number;
+  flipped: boolean;
+  coalition: number[];
+  results: {
+    factionId: number;
+    name: string;
+    color: string;
+    votes: number;
+    voteShare: number;
+    seats: number;
+    prevSeats: number;
+  }[];
+  districtWinners: { name: string; color: string; factionName: string; x: number; z: number }[];
+  punditQuote: string;
+}
+
+export type CandidateOrigin = 'grassroots' | 'tycoon' | 'officer' | 'scholar' | 'cleric' | 'outsider';
+
+export interface CandidateConfig {
+  name: string;
+  sex: 'M' | 'F';
+  origin: CandidateOrigin;
+  beliefs: Beliefs;
+  traits: string[];
+  partyMode: 'join' | 'found';
+  partyName?: string;
+  hat?: string;
+}
+
+export interface CampaignPromise {
+  id: string;
+  label: string;
+  metric: 'tax_low' | 'tax_high' | 'welfare_high' | 'housing_build' | 'crime_low' | 'liberty_high' | 'order_high' | 'statue';
+  target: number;
+  madeDay: number;
+  deadlineDay: number;
+  status: 'active' | 'kept' | 'broken';
+}
+
+export interface PendingBill {
+  id: string;
+  title: string;
+  key: keyof Policy | 'absurd_law';
+  value: number | string;
+  yesSeats: number;
+  noSeats: number;
+  neededSeats: number;
+  supportByFaction: {
+    factionId: number;
+    name: string;
+    color: string;
+    seats: number;
+    vote: 'yes' | 'no' | 'undecided';
+    reason: string;
+  }[];
+  dealsMade: number;
+}
+
+export interface DebateState {
+  active: boolean;
+  round: number;
+  totalRounds: number;
+  topic: string;
+  question: string;
+  opponents: { agentId: number; name: string; factionName: string; color: string; score: number }[];
+  playerScore: number;
+  momentum: number;
+  lastQuote: string;
+  soundbites: string[];
+  options: { id: string; label: string; tone: 'ideologue' | 'moderate' | 'populist' | 'attack' | 'joke'; quote: string }[];
+}
+
+export interface Dossier {
+  id: string;
+  targetAgentId: number;
+  targetName: string;
+  factionId: number;
+  factionName: string;
+  secret: string;
+  severity: number;
+  discoveredDay: number;
+  used: boolean;
+}
+
+export interface CabinetMember {
+  role: 'treasurer' | 'police_chief' | 'chief_planner' | 'press_secretary';
+  agentId: number;
+  name: string;
+  competence: number;
+  loyalty: number;
+}
+
+export interface CandidateState {
+  agentId: number;
+  factionId: number | null;
+  origin: CandidateOrigin;
+  traits: string[];
+  warChest: number;
+  politicalCapital: number;
+  credibility: number;
+  nameRecognition: number;
+  scandalHeat: number;
+  inOffice: boolean;
+  termsWon: number;
+  yearsInPower: number;
+  peakApproval: number;
+  billsPassed: number;
+  statuesBuilt: number;
+  promises: CampaignPromise[];
+  dossiers: Dossier[];
+  cabinet: CabinetMember[];
+  pendingBill: PendingBill | null;
+  debate: DebateState | null;
+  protegeId: number | null;
+  lastRallyDay: number;
+  lastSmearDay: number;
+  retired: boolean;
+  legacyScore: number;
+  legacyVerdict?: string;
+}
+
+export interface ScenarioObjective {
+  id: string;
+  label: string;
+  done: boolean;
+  failed?: boolean;
+  progress?: string;
+}
+
+export interface ScenarioProgress {
+  id: string;
+  name: string;
+  description: string;
+  objectives: ScenarioObjective[];
+  status: 'active' | 'won' | 'lost';
+  medal?: 'bronze' | 'silver' | 'gold';
+  deadlineDay?: number;
 }
 
 export interface WorldConfig {
@@ -390,6 +668,14 @@ export interface WorldConfig {
   seed: number;
   policy: Policy;
   culture: Culture;
+  mode?: GameMode;
+  spice?: SpiceLevel;
+  eraMode?: EraMode;
+  scenarioId?: string;
+  chaosMods?: string[];
+  cityName?: string;
+  currencyName?: string;
+  candidateConfig?: CandidateConfig;
 }
 
 export interface WorldState {
@@ -411,11 +697,8 @@ export interface WorldState {
   harvest: number;
   terrain: TerrainMap;
   weather: { kind: WeatherKind; daysLeft: number };
-  /** Contagious outbreak in progress (emerges from winter, crowding, hunger; or a player plague). */
   epidemic?: { active: boolean; name: string; startDay: number; cases: number; peak: number; deaths: number; virulence: number };
-  /** Active social currents tugging at public opinion. */
   currents?: Current[];
-  /** Per-current cooldown: earliest day each id may fire again. */
   currentCooldowns?: Record<string, number>;
   stats: StatSample[];
   events: SimEvent[];
@@ -423,4 +706,26 @@ export interface WorldState {
   nextId: number;
   rngState: number;
   graveyard: number;
+  /** PoliSim 2.0 subsystems */
+  mode?: GameMode;
+  spice?: SpiceLevel;
+  urban?: UrbanState;
+  tradePartners?: TradePartner[];
+  media?: MediaOutlet[];
+  activeDilemma?: ActiveDilemma | null;
+  dilemmaCooldowns?: Record<string, number>;
+  dilemmaHistory?: { day: number; title: string; choice: string }[];
+  socialFeed?: SocialPost[];
+  lastBroadcast?: ElectionBroadcast | null;
+  candidate?: CandidateState | null;
+  scenario?: ScenarioProgress | null;
+  /** Active viral craze (Tulip mania, sports rivalry, conspiracy panic, etc.) */
+  craze?: { id: string; name: string; kind: 'mania' | 'conspiracy' | 'sports' | 'cult'; cases: number; daysLeft: number } | null;
+  /** Active causal explanation factors for KPI tooltips */
+  causalNotes?: {
+    inflation: string[];
+    happiness: string[];
+    legitimacy: string[];
+    housing: string[];
+  };
 }

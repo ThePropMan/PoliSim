@@ -4,10 +4,25 @@ import type { Beliefs, Culture, Governance, PlanningStrategy, Policy } from './t
 export interface SizePreset { id: string; name: string; population: number; description: string }
 
 export const SIZE_PRESETS: SizePreset[] = [
-  { id: 'hamlet', name: 'Hamlet', population: 50, description: 'A handful of families. Intimate scale where every death and marriage reshapes town life.' },
-  { id: 'village', name: 'Village', population: 150, description: 'A full rural community with farms, craft guilds, a market, and a parish temple.' },
+  { id: 'hamlet', name: 'Hamlet', population: 60, description: 'A handful of families. Intimate scale where every death and marriage reshapes town life.' },
+  { id: 'village', name: 'Village', population: 180, description: 'A full rural community with farms, craft guilds, a market, and a parish temple.' },
   { id: 'town', name: 'Market Town', population: 400, description: 'A bustling multi-sector town with banks, factories, university, theater, and active factions.' },
-  { id: 'city', name: 'Industrial City', population: 1200, description: 'Dense urban society with tenements, manors, mass labor movements, and complex supply chains.' },
+  { id: 'city', name: 'Industrial City', population: 1200, description: 'Dense urban society with mid-rises, manors, mass labor movements, and complex supply chains.' },
+  { id: 'metropolis', name: 'Metropolis', population: 3000, description: 'A sprawling 3,000-citizen skyline powered by Web Worker simulation and GPU-instanced architecture.' },
+];
+
+export const ERA_OPTIONS: { id: 'dynamic' | 'pastoral' | 'industrial' | 'modern' | 'metropolis'; label: string; desc: string }[] = [
+  { id: 'dynamic', label: 'Dynamic Progression', desc: 'Evolve organically from pastoral timber & stone into an industrial, modern, and glass-skyscraper metropolis.' },
+  { id: 'pastoral', label: 'Classic Pastoral', desc: 'Stay in timber cottages, stone arches, horse carts, and classical plazas.' },
+  { id: 'industrial', label: 'Industrial Era', desc: 'Brick mills, iron bridges, tenements, smokestacks, and early print broadsheets.' },
+  { id: 'modern', label: 'Mid-Century Modern', desc: 'Paved avenues, mid-rise towers, bustling cars & trams, and broadcast television.' },
+  { id: 'metropolis', label: 'Glass Metropolis', desc: 'Immediate contemporary skyline with skyscrapers, transit hubs, and Poligram social feeds.' },
+];
+
+export const SPICE_OPTIONS: { id: 'serious' | 'standard' | 'chaos'; label: string; desc: string }[] = [
+  { id: 'serious', label: 'Serious', desc: 'Pure grounded political-economic realism. Historical tone, zero wacky crazes.' },
+  { id: 'standard', label: 'Standard', desc: 'Grounded core sim punctuated by witty headlines, Poligram banter, Local Legends & opt-in novelty laws.' },
+  { id: 'chaos', label: 'Chaos', desc: 'Maximum viral spectacle: absurd dilemmas, conspiracy crazes, sports riots & meme-grade meltdowns.' },
 ];
 
 export interface StrategyInfo {
@@ -74,6 +89,7 @@ const base: Policy = {
   interestRate: 0.04, moneyPrinting: 0.05, culturalSubsidy: 0.3, religiousFreedom: 0.85,
   electoralSystem: 'fptp', suffrage: 0.85, termLimits: 0, judiciary: 0.6,
   pressFreedom: 0.8, militaryPower: 0.3,
+  zoningFreedom: 0.6, tariffs: 0.1, greenRegulation: 0.2, absurdLaws: [], mandatoryHat: 'none',
 };
 
 const makeCulture = (

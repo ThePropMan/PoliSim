@@ -13,7 +13,8 @@
     "drift": "tsx scripts/drift.ts",
     "debug-econ": "tsx scripts/debug.ts",
     "diag": "tsx scripts/diag.ts",
-    "elect": "tsx scripts/elect.ts"
+    "elect": "tsx scripts/elect.ts",
+    "neutrality": "tsx scripts/neutrality.ts"
   },
   "dependencies": {
     "@fontsource-variable/newsreader": "5.3.0",

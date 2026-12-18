@@ -2,43 +2,51 @@ import type { Simulation } from '../sim/simulation';
 import { DAYS_PER_YEAR } from '../sim/simulation';
 import { clamp } from '../sim/rng';
 import type { WorldRenderer } from '../render/world';
-import type { Agent, Beliefs, Building, EventKind, Faction, PlanningStrategy, Policy, SimEvent } from '../sim/types';
+import type {
+  Agent, Beliefs, Building, DistrictZoneRule, EventKind, Faction, HatOverride, PlanningStrategy, Policy, SimEvent, SpiceLevel,
+} from '../sim/types';
 import { GOODS } from '../sim/types';
 import { applyPolicyChange, describePlatform, regimePower } from '../sim/politics';
 import { beliefDistance } from '../sim/society';
 import { seasonLabel, WEATHER_LABELS } from '../sim/environment';
-import { districtName } from '../sim/districts';
+import { districtKeyOf, districtName } from '../sim/districts';
 import { BUILDING_PRODUCTION } from '../sim/economy';
 import { PLANNING_STRATEGIES } from '../sim/presets';
 import { INTERVENTIONS } from '../sim/interventions';
 import { householdWealth } from '../sim/stats';
+import { eraLabel, placeLandmark, setDistrictZoning } from '../sim/urban';
+import { ABSURD_LAWS, hasAbsurdLaw, toggleAbsurdLaw, triggerDilemma } from '../sim/events';
+import { possessCitizen } from '../sim/candidate';
 import { Chart, num, pct } from './charts';
 import { CLASS_COLORS, COLOR_MODE_LABELS, JOB_COLORS, SUBCULTURE_COLORS, legendFor, type BuildingColorMode, type ColorMode } from './colors';
 import type { PoliticsMode } from '../render/terrain';
 import { POLICY_FIELDS, renderFields } from './controls';
 import { SCENE_CATEGORIES, SCENE_KINDS, sceneTitle, type Cinematics, type SceneCategory } from './cinematics';
 import type { SceneKind } from '../sim/types';
+import { PoliticalCompass } from './compass';
+import { handleCandidateClick, renderCandidateDrawer } from './candidate_ui';
+import { encodeShareUrl, exportShareCard } from '../render/recorder';
 
 import { ICONS } from './icons';
 
-export const SPEEDS = [0, 0.25, 1, 4, 16, 64];
-const SPEED_LABELS = ['Pause', '1×', '4×', '16×', '64×', '256×'];
+export const SPEEDS = [0, 0.25, 1, 4, 16, 64, 256];
+const SPEED_LABELS = ['Pause', '1×', '4×', '16×', '64×', '256×', '⚡1k×'];
 
-type Tab = 'gov' | 'economy' | 'culture' | 'policy' | 'factions' | 'trends' | 'chronicle' | 'tools';
-const TABS: Tab[] = ['gov', 'economy', 'culture', 'policy', 'factions', 'trends', 'chronicle', 'tools'];
+type Tab = 'candidate' | 'gov' | 'economy' | 'culture' | 'policy' | 'factions' | 'trends' | 'chronicle' | 'tools';
+const TABS: Tab[] = ['candidate', 'gov', 'economy', 'culture', 'policy', 'factions', 'trends', 'chronicle', 'tools'];
 const DRAWERS: Record<Tab, { icon: string; label: string; title: string; deck: string; key: string }> = {
-  gov: { icon: ICONS.state, label: 'The State', title: 'The State', deck: 'Who governs, by what right, and how firmly they hold the town.', key: 'G' },
-  economy: { icon: ICONS.economy, label: 'Economy', title: 'The Economy', deck: 'Prices, quotas, stores and the supply chain that feeds the town.', key: 'E' },
-  culture: { icon: ICONS.society, label: 'Society', title: 'Society', deck: 'Classes, faiths, movements — and the citizens worth knowing.', key: 'S' },
-  policy: { icon: ICONS.policy, label: 'Decrees', title: 'Decrees', deck: 'Rule by decree: changes apply at once. Structural changes expropriate or privatise property.', key: 'D' },
+  candidate: { icon: ICONS.candidate, label: 'Campaign HQ', title: 'Campaign HQ', deck: 'Rallies, debates, legislative floor, backroom dossiers & your political legacy.', key: 'K' },
+  gov: { icon: ICONS.state, label: 'The State', title: 'The State', deck: 'Who governs, by what right, and how firmly they hold the city.', key: 'G' },
+  economy: { icon: ICONS.economy, label: 'Economy', title: 'Economy & Skyline', deck: 'Prices, quotas, land values, vertical redevelopment & external trade.', key: 'E' },
+  culture: { icon: ICONS.society, label: 'Society', title: 'Society & Compass', deck: 'Live clickable all-citizen political compass, classes, faith & Local Legends.', key: 'S' },
+  policy: { icon: ICONS.policy, label: 'Laws & Decrees', title: 'Laws & Decrees', deck: 'Policy levers, zoning rules, Spice Slider & Absurd/Novelty decrees.', key: 'D' },
   factions: { icon: ICONS.parties, label: 'Parties', title: 'Parties & Factions', deck: 'Every organised current in town, where it stands, and how angry it is.', key: 'P' },
-  trends: { icon: ICONS.trends, label: 'Trends', title: 'The Long View', deck: 'How the town has changed, year by year.', key: 'T' },
-  chronicle: { icon: ICONS.chronicle, label: 'Chronicle', title: 'The Chronicle', deck: 'Every dispatch from the town, newest last.', key: 'L' },
-  tools: { icon: ICONS.events, label: 'Events', title: 'Acts of God & State', deck: 'Intervene: trigger shocks, call elections, stage festivals.', key: 'X' },
+  trends: { icon: ICONS.trends, label: 'Trends', title: 'The Long View', deck: 'How the city and its skyline evolved year by year.', key: 'T' },
+  chronicle: { icon: ICONS.chronicle, label: 'Chronicle', title: 'The Chronicle', deck: 'Every dispatch from the city, newest last.', key: 'L' },
+  tools: { icon: ICONS.events, label: 'Architect & Events', title: 'Architect & Events', deck: 'Place monuments/statues/parks, trigger dilemmas, shocks & broadcasts.', key: 'X' },
 };
-/** Stories big enough to run as an "Extra" headline card. */
-const EXTRA_RE = /^(Election:|REVOLUTION|UPRISING|MILITARY COUP|MARTIAL LAW|Bread riot|DISASTER|CRISIS|BOOM|An epidemic|The epidemic|A political thaw|The regime tightens|Suppressed dissent|Coalition government|The uprising was crushed|.* suspended future elections|.* purged |A newspaper exposé|.* split from|.* has died\. .* is crowned|Leader .* has died)/;
-const MAJOR_RE = /^(REVOLUTION|MILITARY COUP|MARTIAL LAW|UPRISING|.* suspended future elections)/;
+const EXTRA_RE = /^(Election:|REVOLUTION|UPRISING|MILITARY COUP|MARTIAL LAW|Bread riot|DISASTER|CRISIS|BOOM|SKYLINE:|MONUMENT:|LOTTERY|VIRAL CRAZE|SELF-COUP|An epidemic|The epidemic|A political thaw|The regime tightens|Suppressed dissent|Coalition government|The uprising was crushed|.* suspended future elections|.* purged |A newspaper exposé|.* split from|.* has died\. .* is crowned|Leader .* has died)/;
+const MAJOR_RE = /^(REVOLUTION|MILITARY COUP|MARTIAL LAW|UPRISING|SELF-COUP|.* suspended future elections)/;
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 const bar = (v: number, color: string) => `<div class="bar"><div style="width:${Math.round(Math.max(0, Math.min(1, v)) * 100)}%;background:${color}"></div></div>`;
@@ -51,6 +59,12 @@ export interface HudCallbacks {
   onSave: () => void;
   onExport: () => void;
   onNew: () => void;
+  onToggleRecord?: () => boolean;
+  onToggleSound?: () => boolean;
+  onOpenElectionStudio?: () => void;
+  onToast?: (msg: string) => void;
+  onSound?: (k: 'click' | 'gavel' | 'fanfare' | 'news') => void;
+  getSimMs?: () => number;
 }
 
 export class Hud {
@@ -70,41 +84,57 @@ export class Hud {
   private unsubscribe: (() => void) | null = null;
   private pointerDown = false;
   private onPointerUp = () => { setTimeout(() => (this.pointerDown = false), 50); };
+  private compass: PoliticalCompass;
+  private poligramOpen = true;
+  private lastFeedSig = '';
 
   constructor(root: HTMLElement, private sim: Simulation, private world: WorldRenderer, private cb: HudCallbacks, private cine: Cinematics) {
     this.root = root;
+    this.compass = new PoliticalCompass(id => this.selectAgent(id, true));
     root.classList.remove('hidden');
     const quote = (id: string, k: string, title: string) =>
       `<div class="quote" id="q-${id}" title="${title}"><span class="k">${k}</span><span class="v"><span class="n"></span><span class="d"></span></span></div>`;
     root.innerHTML = `
       <header class="masthead">
-        <div class="mast-brand"><div class="wordmark">Poli<i>Sim</i></div><div class="edition" id="date"></div></div>
-        <div class="mast-head"><div class="regime" id="regime"></div><div class="deck" id="deck"></div></div>
+        <div class="mast-brand">
+          <div class="wordmark">Poli<i>Sim</i><span class="era-chip" id="era-chip"></span></div>
+          <div class="edition" id="date"></div>
+        </div>
+        <div class="mast-head">
+          <div class="regime" id="regime" title="Click to rename your city"></div>
+          <div class="deck" id="deck"></div>
+        </div>
         <div class="quotes">
           ${quote('pop', 'Population', 'Citizens alive today; change vs a year ago')}
           ${quote('happy', 'Wellbeing', 'Average citizen happiness')}
-          ${quote('legit', 'Legitimacy', 'Public confidence in the regime — below ~40% revolts brew')}
-          ${quote('gini', 'Inequality', 'Felt income inequality (Gini, 0 = equal). Wealth Gini is in the Trends drawer.')}
-          ${quote('unemp', 'Jobless', 'Share of working-age adults without a job')}
-          ${quote('inf', 'Prices', 'Annual inflation (markets) or daily queue time (planned economies)')}
+          ${quote('legit', 'Legitimacy', 'Public confidence in the regime')}
+          ${quote('gini', 'Inequality', 'Felt income inequality (Gini)')}
+          ${quote('unemp', 'Jobless', 'Working-age adults without a job')}
+          ${quote('inf', 'Prices', 'Inflation / queues')}
         </div>
         <div class="press" id="speed" role="group" aria-label="Simulation speed"></div>
         <div class="mast-actions">
+          <button id="rec-btn" class="icon-btn" title="Record WebM Skyline Timelapse">${ICONS.record}</button>
+          <button id="share-btn" class="icon-btn" title="Export Viral PNG Share Card & Copy Seed URL">${ICONS.share}</button>
+          <button id="sound-btn" class="icon-btn on" title="Toggle Web Audio Soundscape">${ICONS.sound}</button>
+          <button id="theme-btn" class="icon-btn" title="Toggle Daylight / Midnight Glass Theme">${ICONS.theme}</button>
           <button id="save" title="Save to browser storage">${ICONS.save}<span class="lbl">Save</span></button>
           <button id="export" class="icon-btn" title="Download save file">${ICONS.export}</button>
-          <button id="new" title="Back to the title page">${ICONS.menu}<span class="lbl">Menu</span></button>
+          <button id="new" title="Back to title screen">${ICONS.menu}<span class="lbl">Menu</span></button>
         </div>
       </header>
+      <div id="scenario-hud" class="scenario-hud sheet hidden"></div>
       <nav class="dock sheet" aria-label="Drawers">
-        ${TABS.map((t, i) => `${i === 5 ? '<div class="sep"></div>' : ''}<button data-tab="${t}" aria-label="${DRAWERS[t].label}">${DRAWERS[t].icon}<span class="tip">${DRAWERS[t].label}<kbd>${DRAWERS[t].key}</kbd></span>${t === 'chronicle' ? '<span class="badge hidden" id="chron-badge"></span>' : ''}</button>`).join('')}
+        ${TABS.map((t, i) => `${i === 6 ? '<div class="sep"></div>' : ''}<button data-tab="${t}" aria-label="${DRAWERS[t].label}">${DRAWERS[t].icon}<span class="tip">${DRAWERS[t].label}<kbd>${DRAWERS[t].key}</kbd></span>${t === 'chronicle' ? '<span class="badge hidden" id="chron-badge"></span>' : ''}</button>`).join('')}
       </nav>
       <aside class="drawer left sheet closed" id="drawer">
         <div class="drawer-head"><div class="titles"><h2 id="drawer-title"></h2><p id="drawer-deck"></p></div><button class="icon-btn" id="drawer-close" title="Close (Esc)">${ICONS.close}</button></div>
         <div class="drawer-body">
+          <div id="tab-candidate" class="hidden"></div>
           <div id="tab-gov" class="hidden"></div>
           <div id="tab-economy" class="hidden"></div>
           <div id="tab-culture" class="hidden"></div>
-          <div id="tab-policy" class="hidden"><div id="policy-fields"></div></div>
+          <div id="tab-policy" class="hidden"><div id="policy-fields"></div><div id="absurd-laws-box"></div></div>
           <div id="tab-factions" class="hidden"></div>
           <div id="tab-trends" class="hidden"><div class="chart-grid" id="charts"></div></div>
           <div id="tab-chronicle" class="hidden"><div class="log" id="log"></div></div>
@@ -112,6 +142,13 @@ export class Hud {
         </div>
       </aside>
       <aside class="drawer right sheet closed" id="inspector"></aside>
+      <div class="poligram sheet" id="poligram">
+        <div class="pg-head">
+          <span>💬 <b>Poligram</b> <small class="muted">Live Citizen Wire</small></span>
+          <button class="mini-btn" id="pg-toggle">Hide</button>
+        </div>
+        <div class="pg-list" id="pg-list"></div>
+      </div>
       <details id="climate" class="sheet climate">
         <summary>The Political Climate <span id="clim-sum" class="muted"></span></summary>
         <div id="climate-body"></div>
@@ -122,17 +159,24 @@ export class Hud {
       <div class="map-legend sheet hidden" id="map-legend"><span id="ml-lo"></span><div class="ml-bar" id="ml-bar"></div><span id="ml-hi"></span></div>
       <div class="lens sheet">
         <select id="color-mode" title="Colour citizens by…"></select>
-        <select id="bmode" title="Colour buildings by…"><option value="type">Buildings: type</option><option value="ownership">Buildings: owner</option></select>
-        <select id="pol-overlay" title="Political map overlay">
+        <select id="bmode" title="Colour buildings by…">
+          <option value="type">Buildings: type</option>
+          <option value="tier">Buildings: height tier</option>
+          <option value="landValue">Buildings: land value</option>
+          <option value="ownership">Buildings: owner</option>
+        </select>
+        <select id="pol-overlay" title="Map heatmap overlay">
           <option value="off">Map: off</option>
+          <option value="landValue">Map: land value</option>
+          <option value="pollution">Map: pollution</option>
           <option value="econ">Map: left–right</option>
           <option value="auth">Map: order–liberty</option>
           <option value="trad">Map: values</option>
           <option value="wealth">Map: wealth</option>
         </select>
         <button id="legend-toggle" title="Colour key">${ICONS.legend}</button>
-        <button id="cine-toggle" title="Cinematic scenes for dramatic events (C)">${ICONS.scenes}</button>
-        <button id="lite" title="Hide the paper and watch the town (H)">${ICONS.eye}</button>
+        <button id="cine-toggle" title="Cinematic & Broadcast scenes (C)">${ICONS.scenes}</button>
+        <button id="lite" title="Photo / Clean View mode (H)">${ICONS.eye}</button>
       </div>`;
     this.label = document.createElement('div');
     this.label.className = 'agent-label hidden';
@@ -144,9 +188,46 @@ export class Hud {
       if (i === 0) b.innerHTML = ICONS.pause; else b.textContent = l;
       b.title = i === 0 ? 'Pause (Space)' : `Speed ${l} (key ${i})`;
       b.setAttribute('aria-label', i === 0 ? 'Pause' : `Speed ${l}`);
-      b.onclick = () => this.setSpeed(i);
+      b.onclick = () => { this.cb.onSound?.('click'); this.setSpeed(i); };
       speed.append(b);
     });
+
+    this.q('#regime').onclick = () => {
+      const cur = this.sim.state.gov.cityName ?? 'Veridia';
+      const next = window.prompt('Rename your city:', cur);
+      if (next && next.trim()) {
+        this.sim.state.gov.cityName = next.trim().slice(0, 28);
+        this.cb.onToast?.(`City renamed to ${this.sim.state.gov.cityName}!`);
+        this.renderTop();
+      }
+    };
+
+    this.q('#rec-btn').onclick = () => {
+      const rec = this.cb.onToggleRecord?.() ?? false;
+      this.q('#rec-btn').classList.toggle('rec-on', rec);
+    };
+    this.q('#share-btn').onclick = () => {
+      exportShareCard(this.world.renderer.domElement, this.sim);
+      const url = encodeShareUrl(this.sim.state.config);
+      navigator.clipboard?.writeText(url).catch(() => {});
+      this.cb.onToast?.('Share Card PNG exported & Seed URL copied!');
+      this.cb.onSound?.('fanfare');
+    };
+    this.q('#sound-btn').onclick = () => {
+      const on = this.cb.onToggleSound?.() ?? false;
+      this.q('#sound-btn').classList.toggle('on', on);
+    };
+    this.q('#theme-btn').onclick = () => {
+      const dark = document.documentElement.classList.toggle('theme-midnight');
+      this.q('#theme-btn').classList.toggle('on', dark);
+      this.cb.onSound?.('click');
+    };
+    this.q('#pg-toggle').onclick = () => {
+      this.poligramOpen = !this.poligramOpen;
+      this.q('#pg-list').classList.toggle('hidden', !this.poligramOpen);
+      this.q('#pg-toggle').textContent = this.poligramOpen ? 'Hide' : 'Show';
+    };
+
     this.q('#lite').onclick = () => this.toggleLite();
     this.q('#cine-toggle').onclick = () => this.toggleCinematics();
     this.q('#legend-toggle').onclick = () => { this.q('#legend-card').classList.toggle('hidden'); this.q('#legend-toggle').classList.toggle('on'); this.renderLegend(); };
@@ -158,10 +239,12 @@ export class Hud {
     bm.onchange = () => { world.buildingColorMode = bm.value as BuildingColorMode; };
     const po = this.q<HTMLSelectElement>('#pol-overlay');
     const POL_LEGEND: Record<string, [string, string, string, string]> = {
-      econ: ['Left', 'Right', '#dfa79a', '#a9b9d6'],
-      auth: ['Libertarian', 'Authoritarian', '#b7c99e', '#c4aacb'],
-      trad: ['Progressive', 'Traditional', '#b9b0d6', '#dfbf8c'],
-      wealth: ['Poor', 'Rich', '#d9a05b', '#7fa88a'],
+      econ: ['Left', 'Right', '#e06c60', '#5b8bd9'],
+      auth: ['Libertarian', 'Authoritarian', '#5bb573', '#9d6cc9'],
+      trad: ['Progressive', 'Traditional', '#7974d6', '#e09d46'],
+      wealth: ['Poor', 'Rich', '#d98a4a', '#4fa876'],
+      landValue: ['Low Value', 'Prime Core', '#2a9d8f', '#f4c430'],
+      pollution: ['Clean', 'Heavy Smog', '#a3d9a5', '#9c4a2e'],
     };
     po.onchange = () => {
       const m = po.value as PoliticsMode;
@@ -183,16 +266,71 @@ export class Hud {
     this.wireEl = this.q('#wire');
     this.wireEl.onclick = () => this.setTab('chronicle');
     this.extrasEl = this.q('#extras');
-    this.root.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(b => (b.onclick = () => this.setTab(this.tab === b.dataset.tab ? null : b.dataset.tab as Tab)));
+    this.root.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(b => (b.onclick = () => { this.cb.onSound?.('click'); this.setTab(this.tab === b.dataset.tab ? null : b.dataset.tab as Tab); }));
 
     root.addEventListener('click', e => {
-      const t = (e.target as HTMLElement).closest<HTMLElement>('[data-agent],[data-building],[data-filter],[data-tool],[data-action],[data-strategy],[data-scene]');
+      const candT = (e.target as HTMLElement).closest<HTMLElement>('[data-cand],[data-sway],[data-sway-dos],[data-leak],[data-subvert]');
+      if (candT && handleCandidateClick(this.q('#tab-candidate'), candT, this.sim, m => this.cb.onToast?.(m), k => this.cb.onSound?.(k))) {
+        this.renderTab();
+        return;
+      }
+      const t = (e.target as HTMLElement).closest<HTMLElement>('[data-agent],[data-building],[data-filter],[data-tool],[data-action],[data-strategy],[data-scene],[data-absurd],[data-hat],[data-spice-live],[data-landmark],[data-zone],[data-possess],[data-trigger-dilemma],[data-open-broadcast]');
       if (!t) return;
       if (t.dataset.scene) this.cine.preview(t.dataset.scene as SceneKind);
       else if (t.dataset.agent) this.selectAgent(Number(t.dataset.agent), true);
       else if (t.dataset.building) this.selectBuilding(Number(t.dataset.building), true);
       else if (t.dataset.filter) { this.logFilter = t.dataset.filter as EventKind | 'all'; this.renderLog(); }
-      else if (t.dataset.tool) { INTERVENTIONS.find(x => x.id === t.dataset.tool)?.run(this.sim); }
+      else if (t.dataset.tool) { INTERVENTIONS.find(x => x.id === t.dataset.tool)?.run(this.sim); this.cb.onSound?.('news'); }
+      else if (t.dataset.absurd) {
+        const on = toggleAbsurdLaw(this.sim, t.dataset.absurd);
+        this.sim.syncSoA();
+        this.cb.onToast?.(on ? 'Novelty decree enacted!' : 'Decree repealed.');
+        this.cb.onSound?.('gavel');
+        this.renderAbsurdLaws();
+      }
+      else if (t.dataset.hat) {
+        this.sim.state.policy.mandatoryHat = t.dataset.hat as HatOverride;
+        if (t.dataset.hat !== 'none' && !hasAbsurdLaw(this.sim, 'mandatory_hats')) toggleAbsurdLaw(this.sim, 'mandatory_hats', t.dataset.hat as HatOverride);
+        this.sim.syncSoA();
+        this.cb.onToast?.(`Mandatory hat set to: ${t.dataset.hat}!`);
+        this.renderAbsurdLaws();
+      }
+      else if (t.dataset.spiceLive) {
+        this.sim.state.spice = t.dataset.spiceLive as SpiceLevel;
+        this.cb.onToast?.(`Spice level set to ${t.dataset.spiceLive.toUpperCase()}`);
+        this.renderAbsurdLaws();
+      }
+      else if (t.dataset.landmark) {
+        const type = t.dataset.landmark as 'park' | 'monument' | 'statue' | 'transit';
+        const b = placeLandmark(this.sim, type, undefined, { free: this.sim.state.mode !== 'candidate', statueScale: type === 'statue' ? 2.0 : 1 });
+        if (b) {
+          this.world.flyTo(b.pos.x, b.pos.z, 46);
+          this.world.celebrateAt(b.pos.x, b.pos.z, type === 'statue' ? '#ffd43b' : '#51cf66');
+          this.cb.onToast?.(`Constructed ${b.customName ?? type}!`);
+          this.cb.onSound?.('fanfare');
+        } else this.cb.onToast?.('Could not place landmark (check funds/space).');
+      }
+      else if (t.dataset.zone) {
+        const [dk, rule] = t.dataset.zone.split('|');
+        setDistrictZoning(this.sim, Number(dk), rule as DistrictZoneRule);
+        this.cb.onToast?.(`District rezoned to ${rule.toUpperCase()}!`);
+        this.renderInspector();
+      }
+      else if (t.dataset.possess) {
+        const c = possessCitizen(this.sim, Number(t.dataset.possess));
+        if (c) {
+          this.cb.onToast?.(`You are now running as ${this.sim.agent(c.agentId)?.name}!`);
+          this.setTab('candidate');
+          this.cb.onSound?.('fanfare');
+        }
+      }
+      else if (t.dataset.triggerDilemma !== undefined) {
+        const d = triggerDilemma(this.sim);
+        if (!d) this.cb.onToast?.('All dilemmas are currently on cooldown.');
+      }
+      else if (t.dataset.openBroadcast !== undefined) {
+        this.cb.onOpenElectionStudio?.();
+      }
       else if (t.dataset.strategy) {
         const strat = t.dataset.strategy as PlanningStrategy;
         this.sim.state.policy.planningStrategy = strat;
@@ -215,7 +353,7 @@ export class Hud {
     this.logEl = this.q('#log');
     this.buildCharts();
     this.attach(sim);
-    this.setTab(null);
+    this.setTab(sim.state.mode === 'candidate' ? 'candidate' : null);
     this.setSpeed(this.speedIndex);
   }
 
@@ -234,15 +372,88 @@ export class Hud {
   attach(sim: Simulation) {
     this.unsubscribe?.();
     this.sim = sim;
+    this.lastFeedSig = '';
     const listener = (e: SimEvent | { text: string; kind: EventKind }) => this.appendLog(e as SimEvent);
     sim.listeners.push(listener);
     this.unsubscribe = () => { sim.listeners = sim.listeners.filter(l => l !== listener); };
     this.refreshPolicy = renderFields(this.q('#policy-fields'), POLICY_FIELDS, sim.state.policy, (key, value) => this.decree(key, value));
+    this.renderAbsurdLaws();
     this.renderLog();
     this.renderLegend();
     this.renderTools();
     this.renderInspector();
     this.renderClimate();
+    this.renderPoligram();
+    this.renderScenarioHud();
+  }
+
+  private renderAbsurdLaws() {
+    const box = this.root.querySelector('#absurd-laws-box');
+    if (!box) return;
+    const s = this.sim.state;
+    const spice = s.spice ?? 'standard';
+    const curHat = s.policy.mandatoryHat ?? 'none';
+    box.innerHTML = `
+      <h3>Spice Slider (Events &amp; Goofy Tone)</h3>
+      <div class="spice-pills live">
+        ${(['serious', 'standard', 'chaos'] as SpiceLevel[]).map(lv => `<button data-spice-live="${lv}" class="${spice === lv ? 'active' : ''}">${lv[0].toUpperCase() + lv.slice(1)}</button>`).join('')}
+      </div>
+      <h3>Novelty &amp; Absurd Decrees</h3>
+      <div class="absurd-grid">
+        ${ABSURD_LAWS.map(l => {
+          const on = hasAbsurdLaw(this.sim, l.id);
+          return `<button class="absurd-btn ${on ? 'active' : ''}" data-absurd="${l.id}" title="${esc(l.desc)}">
+            <span>${l.icon} <b>${esc(l.name)}</b></span>
+            <small>${esc(l.effectSummary)}</small>
+          </button>`;
+        }).join('')}
+      </div>
+      ${hasAbsurdLaw(this.sim, 'mandatory_hats') ? `
+        <div class="hat-picker">
+          <span class="muted">3D Citizen Hat Decree:</span>
+          ${(['tophat', 'beret', 'cone', 'tinfoil', 'crown', 'none'] as HatOverride[]).map(h => `<button class="mini-btn ${curHat === h ? 'active' : ''}" data-hat="${h}">${h}</button>`).join('')}
+        </div>` : ''}
+    `;
+  }
+
+  private renderPoligram() {
+    const list = this.root.querySelector('#pg-list');
+    if (!list) return;
+    const feed = this.sim.state.socialFeed ?? [];
+    const sig = `${feed.length}|${feed.at(-1)?.id ?? 0}`;
+    if (sig === this.lastFeedSig) return;
+    this.lastFeedSig = sig;
+    if (!feed.length) {
+      list.innerHTML = '<div class="muted" style="padding:8px">Citizens are warming up their hot takes…</div>';
+      return;
+    }
+    list.innerHTML = [...feed].slice(-5).reverse().map(p => `
+      <div class="pg-post ${p.sentiment}" data-agent="${p.authorId}">
+        <div class="pg-meta">
+          <span class="dot" style="background:${p.factionColor ?? '#94a3b8'}"></span>
+          <b>${esc(p.authorName)}</b>
+          <span class="pg-handle">${esc(p.handle)}</span>
+          <span class="pg-role">${esc(p.role)}</span>
+        </div>
+        <div class="pg-text">${esc(p.text)}</div>
+        <div class="pg-foot"><span>🔥 ${p.likes}</span><span>#${esc(p.tag)}</span></div>
+      </div>`).join('');
+  }
+
+  private renderScenarioHud() {
+    const box = this.root.querySelector('#scenario-hud');
+    if (!box) return;
+    const sc = this.sim.state.scenario;
+    if (!sc) { box.classList.add('hidden'); return; }
+    box.classList.remove('hidden');
+    const badge = sc.status === 'won' ? `<span class="sc-status won">🏆 VICTORY (${sc.medal?.toUpperCase() ?? 'GOLD'})</span>`
+      : sc.status === 'lost' ? '<span class="sc-status lost">💀 FAILED</span>'
+        : sc.deadlineDay ? `<span class="muted">Deadline Y${Math.ceil(sc.deadlineDay / 30)}</span>` : '';
+    box.innerHTML = `
+      <div class="sc-hud-head"><b>🎯 ${esc(sc.name)}</b>${badge}</div>
+      <div class="sc-hud-list">
+        ${sc.objectives.map(o => `<div class="sc-obj ${o.done ? 'done' : o.failed ? 'failed' : ''}"><span>${o.done ? '✓' : o.failed ? '✕' : '○'} ${esc(o.label)}</span>${o.progress ? `<b>${esc(o.progress)}</b>` : ''}</div>`).join('')}
+      </div>`;
   }
 
   private decree(key: keyof Policy, value: number | string) {
@@ -262,19 +473,17 @@ export class Hud {
 
   toggleCinematics() { this.cine.setEnabled(!this.cine.enabled); }
 
-  /** Sync the topbar toggle + Tools-tab checkboxes with the current scene preferences. */
   renderCinePrefs() {
     const btn = this.q('#cine-toggle');
     btn.classList.toggle('on', this.cine.enabled);
-    btn.title = `Cinematic scenes are ${this.cine.enabled ? 'on' : 'off'} (C)`;
+    btn.title = `Cinematic & Broadcast scenes are ${this.cine.enabled ? 'on' : 'off'} (C)`;
     const box = this.root.querySelector('#cine-prefs');
     if (!box) return;
     box.innerHTML = `
-      <label><input type="checkbox" data-cine-master ${this.cine.enabled ? 'checked' : ''}> <b>Pause &amp; play scenes for dramatic events</b></label>
+      <label><input type="checkbox" data-cine-master ${this.cine.enabled ? 'checked' : ''}> <b>Pause &amp; play scenes / broadcasts for dramatic events</b></label>
       ${SCENE_CATEGORIES.map(c => `<label style="padding-left:18px${this.cine.enabled ? '' : ';opacity:.5'}"><input type="checkbox" data-cine-cat="${c.id}" ${this.cine.categories.has(c.id) ? 'checked' : ''} ${this.cine.enabled ? '' : 'disabled'}> ${c.label} <span class="muted">— ${c.help}</span></label>`).join('')}`;
   }
 
-  /** Collapse the side panels and bottom strip for an unobstructed view of the world. */
   toggleLite(force?: boolean) {
     const lite = force ?? !this.root.classList.contains('lite');
     this.root.classList.toggle('lite', lite);
@@ -290,6 +499,8 @@ export class Hud {
     this.q('#drawer-title').textContent = DRAWERS[t].title;
     this.q('#drawer-deck').textContent = DRAWERS[t].deck;
     if (t === 'chronicle') { this.q('#chron-badge').classList.add('hidden'); this.renderLog(); }
+    if (t === 'policy') this.renderAbsurdLaws();
+    if (t === 'tools') this.renderTools();
     if (t === 'trends') requestAnimationFrame(() => { for (const c of this.charts) c.draw(this.sim.state.stats); });
     this.renderTab();
   }
@@ -313,9 +524,11 @@ export class Hud {
 
   update(now: number) {
     this.updateLabel();
-    if (now - this.lastSlow > 250 && !this.pointerDown) {
+    if (now - this.lastSlow > 260 && !this.pointerDown) {
       this.lastSlow = now;
       this.renderTop();
+      this.renderPoligram();
+      this.renderScenarioHud();
       this.renderInspector();
       this.renderTab();
       this.renderClimate();
@@ -332,7 +545,7 @@ export class Hud {
     const p = a ? this.world.screenPos(a.id) : null;
     if (!a || !p || !p.visible) { this.label.classList.add('hidden'); return; }
     this.label.classList.remove('hidden');
-    this.label.textContent = `${a.name} · ${a.job.replace('_', ' ')} (${a.activity})`;
+    this.label.textContent = `${a.name}${a.legendTag ? ` (${a.legendTag})` : ''} · ${a.job.replace('_', ' ')} (${a.activity})`;
     this.label.style.left = `${p.x}px`;
     this.label.style.top = `${p.y - 6}px`;
   }
@@ -344,17 +557,29 @@ export class Hud {
     const date = `Y${Math.floor(s.day / DAYS_PER_YEAR)} · ${seasonLabel(s.day)} ${(s.day % DAYS_PER_YEAR) + 1} · ${String(s.hour).padStart(2, '0')}:00 · ${WEATHER_LABELS[s.weather.kind]}`;
     const dateEl = this.q('#date');
     if (dateEl.textContent !== date) { dateEl.textContent = date; dateEl.title = date; }
-    this.q('#regime').textContent = s.gov.regimeName;
+    const eraEl = this.q('#era-chip');
+    const eraText = s.urban ? `${eraLabel(s.urban.era).replace(' Era', '')} · ${s.urban.skylineMaxFloors}F` : '';
+    if (eraEl.textContent !== eraText) eraEl.textContent = eraText;
+    this.q('#regime').textContent = `${s.gov.cityName ?? 'Veridia'} — ${s.gov.regimeName}`;
     const ruling = this.sim.faction(s.gov.rulingFactionId);
     const leader = this.sim.agent(s.gov.leaderId);
     const deck = s.gov.martialLaw > 0 ? `Martial law — ${s.gov.martialLaw} days remain`
       : s.gov.caretaker ? 'A caretaker cabinet holds the reins'
         : ruling ? `<span class="dot" style="background:${ruling.color}"></span>${esc(ruling.name)}${leader ? `, under ${esc(leader.name)}` : ''}`
-          : s.policy.governance === 'none' ? 'No state — the market and the neighbours decide'
+          : s.policy.governance === 'none' ? 'No state — markets & neighbours decide'
             : s.policy.governance === 'council' ? 'Open councils govern by assembly' : 'No ruling party';
     const deckEl = this.q('#deck');
     if (deckEl.dataset.v !== deck) { deckEl.innerHTML = deck; deckEl.dataset.v = deck; }
-    // Each quote: value, tone, and a year-on-year change (good/bad judged per indicator)
+
+    // Apply transparent causal breakdown tooltips to KPI pills
+    const notes = s.causalNotes;
+    if (notes) {
+      this.q('#q-pop').title = notes.housing.join('\n');
+      this.q('#q-happy').title = notes.happiness.join('\n');
+      this.q('#q-legit').title = notes.legitimacy.join('\n');
+      this.q('#q-inf').title = notes.inflation.join('\n');
+    }
+
     const set = (id: string, text: string, tone: 'warn' | 'bad' | null, delta?: number, goodWhenUp = true, fmt = (v: number) => pct(Math.abs(v))) => {
       const el = this.q(`#q-${id}`);
       const n = el.querySelector('.n') as HTMLElement, d = el.querySelector('.d') as HTMLElement;
@@ -471,7 +696,8 @@ export class Hud {
 
   private renderTab() {
     if (this.tab === null) return;
-    if (this.tab === 'gov') this.renderGov();
+    if (this.tab === 'candidate') renderCandidateDrawer(this.q('#tab-candidate'), this.sim);
+    else if (this.tab === 'gov') this.renderGov();
     else if (this.tab === 'economy') this.renderEconomy();
     else if (this.tab === 'culture') this.renderCulture();
     else if (this.tab === 'factions') this.renderFactions();
@@ -645,6 +871,14 @@ export class Hud {
         <tbody>${goodRows}</tbody>
       </table>
       `}
+      <h3>Skyline, Urban Growth &amp; External Trade</h3>
+      <div class="kv">
+        <span class="k">Architectural Era</span><span class="v"><b>${s.urban ? eraLabel(s.urban.era) : 'Pastoral'}</b> (Tech ${Math.round(s.urban?.techLevel ?? 10)}%)</span>
+        <span class="k">Tallest Building</span><span class="v"><b>${s.urban?.skylineMaxFloors ?? 2} floors</b> · ${s.urban?.upgradesCount ?? 0} vertical upgrades</span>
+        <span class="k">Avg Land Value</span><span class="v">${pct(s.urban?.avgLandValue ?? 0.4)} · Zoning ${pct(s.policy.zoningFreedom ?? 0.6)}</span>
+        <span class="k">Credit Bubble Heat</span><span class="v">${pct(s.market.bubbleHeat ?? 0)}</span>
+        <span class="k">Trade Partners</span><span class="v">${(s.tradePartners ?? []).map(tp => `${esc(tp.name.split(' ')[1] ?? tp.name)} (${pct(tp.relation)})`).join(' · ') || '—'}</span>
+      </div>
       <h3>Supply Chain Architecture</h3>
       <div class="muted" style="font-size:11px;line-height:1.45">
         • <b>Mine &amp; Lumber Camp</b> → Raw Materials<br>
@@ -665,9 +899,18 @@ export class Hud {
       subs.set(a.subculture, (subs.get(a.subculture) ?? 0) + 1);
     }
     const adults = Math.max(1, this.sim.adults().length);
+    const legends = s.agents.filter(a => a.legendTag);
 
-    this.q('#tab-culture').innerHTML = `
-      <h3>Cultural Soul & Cohesion</h3>
+    const container = this.q('#tab-culture');
+    container.innerHTML = `
+      <h3>Live All-Citizen Political Compass <small class="muted">(click any dot!)</small></h3>
+      <div id="compass-slot"></div>
+      ${legends.length ? `
+        <h3>Local Legends</h3>
+        <div class="legend-people">${legends.map(a => `<button class="mini-btn" data-agent="${a.id}">⭐ <b>${esc(a.name)}</b> <span class="muted">(${esc(a.legendTag!)})</span></button>`).join('')}</div>
+      ` : ''}
+      ${s.craze ? `<div class="craze-banner">🌀 <b>Active Viral Craze:</b> ${esc(s.craze.name)} (${s.craze.cases} citizens swept up · ${s.craze.daysLeft}d left)</div>` : ''}
+      <h3>Cultural Soul &amp; Cohesion</h3>
       <div class="need-row"><span>Cohesion</span>${bar(c.cohesion, '#2f9e44')}<span>${pct(c.cohesion)}</span></div>
       <div class="need-row"><span>Trust</span>${bar(c.trust, '#3b5bdb')}<span>${pct(c.trust)}</span></div>
       <div class="need-row"><span>Collectivism</span>${bar(c.collectivism, '#e8590c')}<span>${pct(c.collectivism)}</span></div>
@@ -692,6 +935,11 @@ export class Hud {
         const n = subs.get(sc) ?? 0;
         return `<div class="need-row"><span style="text-transform:capitalize">${sc.replace('_', ' ')}</span>${bar(n / adults, SUBCULTURE_COLORS[sc])}<span>${pct(n / adults)}</span></div>`;
       }).join('')}${this.overviewHtml()}`;
+    const slot = container.querySelector('#compass-slot');
+    if (slot) {
+      slot.append(this.compass.canvas);
+      this.compass.draw(this.sim);
+    }
   }
 
   private state() { return this.sim.state; }
@@ -959,19 +1207,37 @@ export class Hud {
   }
 
   private renderTools() {
+    const dc = this.world.drawCalls;
+    const ms = this.cb.getSimMs?.() ?? 0;
     this.q('#tab-tools').innerHTML = `
+      <h3>Architect Landmarks &amp; Ego Monuments</h3>
+      <div class="btn-grid-2">
+        <button data-landmark="park">🌳 Build Civic Park</button>
+        <button data-landmark="transit">🚉 Build Transit Hub</button>
+        <button data-landmark="monument">🏛️ Build Civic Monument</button>
+        <button data-landmark="statue" class="primary">🗿 Build Giant Ego Statue</button>
+      </div>
+      <h3>Narrative &amp; Broadcast Triggers</h3>
+      <div class="btn-grid-2">
+        <button data-trigger-dilemma="1">⚡ Trigger Dilemma Card</button>
+        <button data-open-broadcast="1" ${this.sim.state.lastBroadcast ? '' : 'disabled'}>📺 Election Night Studio</button>
+      </div>
       <h3>Shocks &amp; Interventions</h3>
       <div class="tools">${INTERVENTIONS.map(t => `<button data-tool="${t.id}" title="${esc(t.help)}"><b>${esc(t.label)}</b><span>${esc(t.help)}</span></button>`).join('')}</div>
-      <h3>Cinematic Scenes</h3>
+      <h3>Cinematic &amp; Broadcast Preferences</h3>
       <div class="cine-prefs" id="cine-prefs"></div>
-      <div class="muted" style="font-size:11.5px;margin:8px 0 4px">Preview a scene</div>
+      <div class="muted" style="font-size:11.5px;margin:8px 0 4px">Preview classic vignette</div>
       <div class="scene-previews">${SCENE_KINDS.map(k => `<button data-scene="${k}">${sceneTitle(k).replace('!', '')}</button>`).join('')}</div>
-      <h3>How to Read the Paper</h3>
+      <h3>Engine Telemetry</h3>
+      <div class="kv">
+        <span class="k">3D Draw Calls</span><span class="v"><b>${dc}</b> (instanced)</span>
+        <span class="k">Sim Step Cost</span><span class="v"><b>${ms.toFixed(2)} ms</b></span>
+        <span class="k">Active Citizens</span><span class="v">${this.sim.state.agents.length} · ${this.sim.state.buildings.length} buildings</span>
+      </div>
+      <h3>Controls &amp; Shortcuts</h3>
       <div class="tips">
-        <p>Click any citizen or building in the town to open their profile. Drag to orbit, right-drag to pan, scroll to zoom.</p>
-        <p><kbd>Space</kbd> pauses · <kbd>1</kbd>–<kbd>5</kbd> set the pace · <kbd>F</kbd> follows the selected citizen · <kbd>Esc</kbd> closes whatever is open.</p>
-        <p>Drawers have letters: <kbd>G</kbd> state, <kbd>E</kbd> economy, <kbd>S</kbd> society, <kbd>D</kbd> decrees, <kbd>P</kbd> parties, <kbd>T</kbd> trends, <kbd>L</kbd> chronicle, <kbd>X</kbd> events.</p>
-        <p><kbd>H</kbd> folds the paper away so you can watch the town; <kbd>C</kbd> toggles cinematic scenes. Recolour the townsfolk by class, subculture or belief from the lens at the bottom right to watch society sort itself.</p>
+        <p><kbd>Space</kbd> pause · <kbd>1</kbd>–<kbd>6</kbd> speeds (up to ⚡1000×) · <kbd>F</kbd> follow · <kbd>H</kbd> photo mode · <kbd>Esc</kbd> close.</p>
+        <p>Drawers: <kbd>K</kbd> Campaign HQ, <kbd>G</kbd> State, <kbd>E</kbd> Economy, <kbd>S</kbd> Society/Compass, <kbd>D</kbd> Laws, <kbd>P</kbd> Parties, <kbd>T</kbd> Trends, <kbd>L</kbd> Chronicle, <kbd>X</kbd> Architect.</p>
       </div>`;
     this.renderCinePrefs();
   }
@@ -986,7 +1252,6 @@ export class Hud {
     el.classList.toggle('closed', !open);
     this.root.classList.toggle('inspecting', open);
     if (!open) return;
-    // Keep the reader's scroll position across live refreshes
     const body = el.querySelector('.inspector') as HTMLElement | null;
     const key = a ? `a${a.id}` : `b${b!.id}`;
     const scroll = body && el.dataset.key === key ? body.scrollTop : 0;
@@ -1017,6 +1282,23 @@ export class Hud {
       </div>`;
   }
 
+  private portraitSvg(a: Agent, accent: string): string {
+    const skins = ['#f5d6ba', '#e6ba95', '#c89368', '#9c6844', '#6b442b'];
+    const hairs = ['#2b2623', '#5c3c24', '#8d5b2e', '#d6b05c', '#9e472a', '#b8bdc4'];
+    const skin = skins[a.skinTone ?? (a.id % skins.length)];
+    const hair = a.age > 62 ? '#d0d5dd' : hairs[a.hairColor ?? (a.id % hairs.length)];
+    const mood = a.happiness > 0.65 ? 'M19 30 Q24 34 29 30' : a.happiness < 0.4 ? 'M19 33 Q24 29 29 33' : 'M20 31 L28 31';
+    return `<svg viewBox="0 0 48 48" class="portrait-svg" aria-hidden="true">
+      <rect width="48" height="48" rx="10" fill="${accent}" opacity="0.18"/>
+      <path d="M10 48 C10 37 16 34 24 34 C32 34 38 37 38 48 Z" fill="${accent}"/>
+      <circle cx="24" cy="23" r="10.5" fill="${skin}"/>
+      <path d="M13.5 22 C14 11 34 11 34.5 22 C31 16 17 16 13.5 22 Z" fill="${hair}"/>
+      <circle cx="20.5" cy="23.5" r="1.3" fill="#1e2430"/>
+      <circle cx="27.5" cy="23.5" r="1.3" fill="#1e2430"/>
+      <path d="${mood}" fill="none" stroke="#1e2430" stroke-width="1.5" stroke-linecap="round"/>
+    </svg>`;
+  }
+
   private agentHtml(a: Agent) {
     const sim = this.sim, s = sim.state;
     const hh = sim.household(a.householdId);
@@ -1033,19 +1315,24 @@ export class Hud {
     const isLeader = s.gov.leaderId === a.id;
     const fam = hh ? hh.members.filter(id => id !== a.id).map(id => agentLink(sim.agent(id))).join(', ') : '';
     const status = a.jailedUntil > s.day ? `<span class="pill dark">jailed ${a.jailedUntil - s.day}d</span>` : '';
+    const portrait = this.portraitSvg(a, f?.color ?? JOB_COLORS[a.job]);
     return `
       <div class="profile-head">
+        ${portrait}
         <div style="flex:1 1 auto;min-width:0">
-          <h2>${esc(a.name)}${isLeader ? ' <span class="pill blue">leader</span>' : ''}${status}</h2>
+          <h2>${esc(a.name)}${isLeader ? ' <span class="pill blue">leader</span>' : ''}${a.legendTag ? ` <span class="pill gold">${esc(a.legendTag)}</span>` : ''}${status}</h2>
           <div class="sub">${a.sex === 'M' ? 'Man' : 'Woman'}, ${Math.floor(a.age)} · <span style="color:${JOB_COLORS[a.job]}">●</span> ${a.job.replace('_', ' ')}, ${a.activity}</div>
         </div>
         <div class="acts"><button data-action="follow" class="icon-btn ${this.world.follow ? 'active' : ''}" title="Follow with the camera (F)">${ICONS.follow}</button><button data-action="deselect" class="icon-btn" title="Close (Esc)">${ICONS.close}</button></div>
       </div>
       <div class="inspector">
+      ${a.age >= 18 && !a.isPlayerCandidate ? `<button class="primary full-btn" style="margin-top:8px" data-possess="${a.id}">🏛️ Play as ${esc(a.name)} (Candidate Mode)</button>` : ''}
+      ${a.goal ? `<h3>Life Ambition</h3><div class="need-row"><span style="text-transform:capitalize">${a.goal}</span>${bar(a.goalProgress ?? 0, '#f59f00')}<span>${pct(a.goalProgress ?? 0)}</span></div>` : ''}
+      ${a.voteReason ? `<div class="vote-chip">🗳️ Last Vote: <b>${esc(a.voteReason)}</b></div>` : ''}
       <h3>Social Identity &amp; Household</h3>
       <div class="kv">
         <span class="k">Class / Subculture</span><span class="v"><b style="color:${CLASS_COLORS[a.classIdentity]}">${a.classIdentity}</b> · ${a.subculture.replace('_', ' ')}</span>
-        <span class="k">Home</span><span class="v">${home ? `<span class="link" data-building="${home.id}">${home.type} #${home.id}</span> · ${districtName(sim, home.pos)}` : '<b style="color:var(--danger)">homeless</b>'}</span>
+        <span class="k">Home</span><span class="v">${home ? `<span class="link" data-building="${home.id}">${home.type} #${home.id} (${home.floors ?? 1}F)</span> · ${districtName(sim, home.pos)}` : '<b style="color:var(--danger)">homeless</b>'}</span>
         <span class="k">Workplace</span><span class="v">${work ? `<span class="link" data-building="${work.id}">${work.type.replace('_', ' ')} #${work.id}</span>` : '—'}</span>
         <span class="k">Partner</span><span class="v">${agentLink(sim.agent(a.partnerId))}</span>
         <span class="k">Parents</span><span class="v">${a.parents.length ? a.parents.map(id => sim.agent(id) ? agentLink(sim.agent(id)) : '<span class="muted">deceased</span>').join(', ') : '—'}</span>
@@ -1069,9 +1356,10 @@ export class Hud {
       ${this.beliefAxes(a.beliefs, s.gov.position, f?.color ?? '#222')}
       <h3>Personality</h3>
       ${pers.map(([k, v]) => `<div class="need-row"><span>${k}</span>${bar(v, '#868e96')}<span>${pct(v)}</span></div>`).join('')}
-      <h3>Friends (${a.friends.length})</h3>
-      <div style="line-height:1.6">${a.friends.map(id => agentLink(sim.agent(id))).join(', ') || '<span class="muted">none</span>'}</div>
-      <h3>Memories</h3>
+      <h3>Friends (${a.friends.length}) &amp; Rivals (${a.rivals?.length ?? 0})</h3>
+      <div style="line-height:1.6">${a.friends.map(id => agentLink(sim.agent(id))).join(', ') || '<span class="muted">no friends yet</span>'}</div>
+      ${a.rivals?.length ? `<div style="line-height:1.6;margin-top:4px"><span class="muted">Rivals:</span> ${a.rivals.map(id => agentLink(sim.agent(id))).join(', ')}</div>` : ''}
+      <h3>Life Timeline</h3>
       ${a.memory.length ? [...a.memory].reverse().map(m => `<div class="memory"><span class="t">Y${Math.floor(m.day / DAYS_PER_YEAR)}</span>${esc(m.text)}</div>`).join('') : '<div class="empty">Nothing notable yet.</div>'}
       </div>`;
   }
@@ -1083,18 +1371,22 @@ export class Hud {
     const workers = b.workers.map(id => sim.agent(id)).filter((x): x is Agent => !!x);
     const residents = b.residents.flatMap(id => sim.household(id)?.members ?? []).map(id => sim.agent(id)).filter((x): x is Agent => !!x);
     const spec = BUILDING_PRODUCTION[b.type];
-    const isHome = b.type === 'house' || b.type === 'tenement' || b.type === 'manor';
+    const isHome = b.type === 'house' || b.type === 'tenement' || b.type === 'manor' || b.type === 'shanty';
+    const dKey = districtKeyOf(b.pos);
+    const curZone = sim.state.urban?.districtZoning[dKey] ?? 'auto';
     return `
       <div class="profile-head">
         <div style="flex:1 1 auto;min-width:0">
-          <h2 style="text-transform:capitalize">The ${b.type.replace('_', ' ')}</h2>
-          <div class="sub">No. ${b.id} · ${districtName(sim, b.pos)}${b.complete ? '' : ' · under construction'}</div>
+          <h2 style="text-transform:capitalize">${esc(b.customName ?? `The ${b.type.replace('_', ' ')}`)}</h2>
+          <div class="sub">No. ${b.id} · ${districtName(sim, b.pos)} · Tier ${b.tier ?? 1} (${b.floors ?? 1} floors · ${b.style ?? 'classic'})${b.complete ? '' : ' · under construction'}</div>
         </div>
         <div class="acts"><button data-action="deselect" class="icon-btn" title="Close (Esc)">${ICONS.close}</button></div>
       </div>
       <div class="inspector">
       ${!b.complete ? `<div class="muted" style="margin-top:10px">Construction progress</div>${bar(b.progress, 'var(--ochre)')}` : ''}
+      ${(b.redevPressure ?? 0) > 0.05 ? `<div class="muted" style="margin-top:8px">Vertical Redevelopment Pressure (${pct(b.redevPressure ?? 0)})</div>${bar(b.redevPressure ?? 0, '#2a9d8f')}` : ''}
       <div class="kv" style="margin-top:10px">
+        <span class="k">Land Value</span><span class="v"><b>${pct(b.landValue ?? 0.4)}</b></span>
         <span class="k">Condition</span><span class="v">${pct(b.condition ?? 1)}</span>
         <span class="k">Owned by</span><span class="v">${ownerText}</span>
         ${spec ? `<span class="k">Produces</span><span class="v"><b>${spec.good}</b> (${b.output.toFixed(1)}/d)</span>` : ''}
@@ -1103,6 +1395,10 @@ export class Hud {
         ${spec && sim.state.policy.allocation === 'planned' ? `<span class="k">Gosplan quota</span><span class="v">${b.output.toFixed(1)} / ${b.quota.toFixed(1)}</span>` : ''}
         ${spec && sim.state.policy.allocation === 'market' ? `<span class="k">Inventory stock</span><span class="v">${b.stock.toFixed(1)}</span><span class="k">Firm cash</span><span class="v">${num(b.cash)}</span><span class="k">Daily wage</span><span class="v">${b.wage.toFixed(2)}</span>` : ''}
         ${isHome ? `<span class="k">Occupants</span><span class="v">${residents.length} / ${b.capacity}</span>` : ''}
+      </div>
+      <h3>District Zoning Rule (${districtName(sim, b.pos)})</h3>
+      <div class="spice-pills live">
+        ${(['auto', 'low', 'mixed', 'high'] as DistrictZoneRule[]).map(r => `<button data-zone="${dKey}|${r}" class="${curZone === r ? 'active' : ''}">${r === 'low' ? 'Low-Rise' : r === 'high' ? 'Skyscraper' : r[0].toUpperCase() + r.slice(1)}</button>`).join('')}
       </div>
       ${workers.length ? `<h3>Staff / Workers (${workers.length}/${b.capacity || 6})</h3><div style="line-height:1.6">${workers.map(agentLink).join(', ')}</div>` : ''}
       ${residents.length ? `<h3>Residents (${residents.length})</h3><div style="line-height:1.6">${residents.map(agentLink).join(', ')}</div>` : ''}

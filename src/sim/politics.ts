@@ -6,6 +6,7 @@ import { beliefDistance } from './society';
 import { householdWealth } from './stats';
 import { BUILDING_PRODUCTION } from './economy';
 import { weatherProtestFactor } from './environment';
+import { districtKeyOf, districtMap } from './districts';
 import type { Agent, Beliefs, Faction, Policy } from './types';
 
 const NUMERIC: (keyof Policy)[] = [
@@ -485,18 +486,25 @@ function holdElection(sim: Simulation) {
       // Candidate quality: a compelling leader wins votes the platform alone wouldn't
       const cand = sim.agent(c.leaderId) ?? sim.agent(c.founderId);
       if (cand) d -= 0.1 * (cand.personality.E * 0.7 + cand.skill * 0.3);
+      if (s.candidate && s.candidate.factionId === c.id) {
+        const pc = s.candidate;
+        const boost = (pc.nameRecognition * 0.18) + (pc.credibility - 0.5) * 0.22 - (pc.scandalHeat * 0.24) + (pc.traits.includes('orator') ? 0.06 : 0);
+        d -= boost;
+      }
       if (strategic && !(sincere && c.id === nearest.id)) d += Math.min(0.55, Math.max(0, secondShare - (viability.get(c.id) ?? 0)) * strategic);
       d += rng.normal(0, 0.055); // idiosyncratic candidate taste — margins stay human
       d *= 1 - Math.min(0.18, campaignBoost.get(c.id) ?? 0);
-      // Floors win close races, not distant ones: loyalty, incumbency, charisma and
-      // money can discount ideological distance by at most ~45% — a hollow legacy
-      // party cannot buy a voter it no longer fits
       d = Math.max(d, dist * 0.55);
       if (d < bd) { bd = d; best = c; }
     }
     votes.set(best.id, (votes.get(best.id) ?? 0) + 1);
     voteOf.set(a.id, best.id);
     a.votedFor = best.id;
+    a.voteReason = best.id === a.factionId
+      ? `Loyal member of ${best.name}`
+      : best.id === s.gov.rulingFactionId
+        ? (pocketbook > 0.05 ? `Rewarded ${best.name} for good times` : `Backed ${best.name} on ideology`)
+        : (pocketbook < -0.1 ? `Voted against incumbents for ${best.name}` : `Closest platform match (${best.name})`);
     turnout++;
   }
   if (!turnout) return;
@@ -565,6 +573,9 @@ function holdElection(sim: Simulation) {
     }
   }
 
+  const prevSeatsMap = new Map<number, number>();
+  for (const f of s.factions) prevSeatsMap.set(f.id, f.seats);
+
   allocateSeats(sim, votes, turnout);
 
   // Government formation: PR systems need a coalition when no party has a majority.
@@ -590,13 +601,11 @@ function holdElection(sim: Simulation) {
     s.gov.caretaker = false;
     s.gov.coalition = [winner.id];
   }
-  // A coalition governs with its combined vote share as its mandate
   const mandate = coalition.length > 1
     ? coalition.reduce((t, f) => t + (votes.get(f.id) ?? 0), 0) / turnout * 100
     : mandatePct;
   const pct = Math.round(mandate);
 
-  // Term limits: a leader who has served the maximum steps aside; party picks a successor
   const leader = sim.agent(winner.leaderId) ?? sim.agent(winner.founderId);
   let newLeader = leader;
   if (p.termLimits > 0 && s.gov.termsServed >= p.termLimits && leader && s.gov.leaderId === leader.id) {
@@ -610,6 +619,65 @@ function holdElection(sim: Simulation) {
   }
   if (winner.id === s.gov.rulingFactionId && s.gov.leaderId === newLeader?.id) s.gov.termsServed++;
   else s.gov.termsServed = 0;
+
+  // Build Election Night Broadcast Studio payload
+  const dm = districtMap(sim);
+  const distTallies = new Map<number, Map<number, number>>();
+  for (const [aid, fid] of voteOf) {
+    const ag = sim.agent(aid);
+    const home = ag ? sim.building(sim.household(ag.householdId)?.homeId) : undefined;
+    if (!home) continue;
+    const dk = districtKeyOf(home.pos);
+    let m = distTallies.get(dk);
+    if (!m) { m = new Map(); distTallies.set(dk, m); }
+    m.set(fid, (m.get(fid) ?? 0) + 1);
+  }
+  const districtWinners: { name: string; color: string; factionName: string; x: number; z: number }[] = [];
+  for (const [dk, info] of dm) {
+    const m = distTallies.get(dk);
+    if (!m || !m.size) continue;
+    const [topF] = [...m.entries()].sort((a, b) => b[1] - a[1])[0];
+    const f = sim.faction(topF);
+    if (f) districtWinners.push({ name: info.name, color: f.color, factionName: f.name, x: info.centroid.x, z: info.centroid.z });
+  }
+  const margin = sorted0.length > 1 ? (sorted0[0][1] - sorted0[1][1]) / turnout : 1;
+  const flipped = winner.id !== s.gov.rulingFactionId;
+  const pundits = flipped
+    ? [
+      `"A seismic night at the polls! Voters handed ${winner.name} a clear mandate for change."`,
+      `"The old coalition couldn't outrun kitchen-table anger. ${newLeader?.name ?? winner.name} seizes the Capitol!"`,
+    ]
+    : margin < 0.05
+      ? [`"Nail-biter! ${winner.name} hangs on by a razor-thin ${(margin * 100).toFixed(1)}% margin!"`]
+      : [`"Incumbency holds strong: ${winner.name} cruises back into the Capitol with ${pct}% support."`];
+
+  s.lastBroadcast = {
+    day: s.day,
+    year: sim.year(),
+    regimeName: s.gov.regimeName,
+    turnout,
+    winnerId: winner.id,
+    winnerName: winner.name,
+    winnerColor: winner.color,
+    leaderName: newLeader?.name ?? winner.name,
+    margin,
+    flipped,
+    coalition: [...s.gov.coalition],
+    results: [...votes.entries()].sort((a, b) => b[1] - a[1]).slice(0, 7).map(([id, v]) => {
+      const f = sim.faction(id);
+      return {
+        factionId: id,
+        name: f?.name ?? 'Independent',
+        color: f?.color ?? '#adb5bd',
+        votes: v,
+        voteShare: v / turnout,
+        seats: f?.seats ?? 0,
+        prevSeats: prevSeatsMap.get(id) ?? 0,
+      };
+    }),
+    districtWinners,
+    punditQuote: rng.pick(pundits),
+  };
 
   const bars = [...votes.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([id, v]) => {
     const f = sim.faction(id);

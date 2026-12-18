@@ -85,7 +85,43 @@ export function recordStats(sim: Simulation) {
     totalDebt: s.market.totalPrivateDebt,
     shortage: avgShortage,
     cohesion: s.culture.cohesion,
+    avgLandValue: s.urban?.avgLandValue ?? 0.4,
+    maxFloors: s.urban?.skylineMaxFloors ?? 2,
+    techLevel: s.urban?.techLevel ?? 10,
   });
   if (s.stats.length > 3000) s.stats.splice(0, s.stats.length - 3000);
+
+  // Build plain-English causal explanations for transparent KPI tooltips
+  const infNotes: string[] = [];
+  if (s.policy.moneyPrinting > 0.12) infNotes.push(`Money printing (${Math.round(s.policy.moneyPrinting * 100)}%) expanding supply`);
+  if (s.weather.kind === 'drought' || s.harvest < 0.7) infNotes.push(`Poor harvest squeezing food supply`);
+  if ((s.policy.tariffs ?? 0) > 0.25) infNotes.push(`High tariffs raising import costs`);
+  if (avgShortage > 0.2) infNotes.push(`Plan shortages (${Math.round(avgShortage * 100)}%) creating queues`);
+  if (!infNotes.length) infNotes.push('Prices tracking normal supply & wage balance');
+
+  const hapNotes: string[] = [];
+  const foodSec = agents.reduce((t, a) => t + a.needs.food, 0) / n;
+  if (foodSec < 0.85) hapNotes.push(`Food strain (${Math.round(foodSec * 100)}% security)`);
+  if ((s.gov.incomeGini ?? 0) > 0.48) hapNotes.push(`High felt inequality (Gini ${(s.gov.incomeGini ?? 0).toFixed(2)})`);
+  if (s.culture.festivalDaysLeft > 0) hapNotes.push('Civic festival lifting public mood');
+  if ((s.policy.absurdLaws ?? []).includes('four_day_week')) hapNotes.push('Four-day weekend boosting leisure');
+  if (!hapNotes.length) hapNotes.push('Driven by food security, wages, housing & liberty');
+
+  const legNotes: string[] = [];
+  if (s.gov.scandal > 0.35) legNotes.push(`Active corruption scandal (${Math.round(s.gov.scandal * 100)}%)`);
+  if (s.gov.martialLaw > 0) legNotes.push('Martial law eroding consent');
+  if ((s.day - s.gov.since) / 30 > 12) legNotes.push('Incumbency fatigue after long rule');
+  if (s.gov.caretaker) legNotes.push('Hung parliament caretaker gridlock');
+  if (!legNotes.length) legNotes.push('Anchored by wellbeing, policy fit & order');
+
+  const homes = s.buildings.filter(b => b.complete && (b.type === 'house' || b.type === 'tenement' || b.type === 'manor' || b.type === 'shanty'));
+  const cap = homes.reduce((t, b) => t + b.capacity, 0);
+  const shanties = s.buildings.filter(b => b.type === 'shanty').length;
+  const housingNotes = [
+    `Occupancy: ${agents.length}/${cap} beds (${Math.round((agents.length / Math.max(1, cap)) * 100)}%)`,
+    `Tallest building: ${s.urban?.skylineMaxFloors ?? 2} floors · ${s.urban?.upgradesCount ?? 0} vertical upgrades`,
+    ...(shanties ? [`${shanties} informal shanties from housing deficit`] : []),
+  ];
+  s.causalNotes = { inflation: infNotes, happiness: hapNotes, legitimacy: legNotes, housing: housingNotes };
   s.counters = { births: 0, deaths: 0, crimes: 0, divorces: 0, defaults: 0 };
 }

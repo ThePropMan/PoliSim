@@ -22,5 +22,10 @@ export const ICONS = {
   eye: svg('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/>'),
   legend: svg('<circle cx="6" cy="7" r="1.6"/><circle cx="6" cy="12" r="1.6"/><circle cx="6" cy="17" r="1.6"/><path d="M10 7h9M10 12h9M10 17h9"/>'),
   arrow: svg('<path d="M5 12h14M13.5 6.5 19 12l-5.5 5.5"/>'),
+  candidate: svg('<path d="M12 3 4 7l8 4 8-4-8-4Z"/><path d="M6 10.5V16c0 2 2.7 3.5 6 3.5s6-1.5 6-3.5v-5.5"/><path d="M20 9v6"/>'),
+  record: svg('<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="3.2" fill="currentColor"/>'),
+  share: svg('<circle cx="18" cy="5.5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="m8.2 10.8 7.5-4.1M8.2 13.2l7.5 4.1"/>'),
+  sound: svg('<path d="M11 5.5 6.5 9.5H3.5v5h3L11 18.5v-13Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/>'),
+  theme: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.5 12h-2M21.5 12h-2M6.3 6.3l-1.4-1.4M19.1 19.1l-1.4-1.4M17.7 6.3l1.4-1.4M4.9 19.1l1.4-1.4"/>'),
   tri: '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1.5 9 8.5H1Z" fill="currentColor"/></svg>',
 } as const;

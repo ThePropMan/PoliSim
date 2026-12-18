@@ -2,7 +2,7 @@ import type { Simulation } from '../sim/simulation';
 import type { Agent, Building, BuildingType, Job, SocialClass, Subculture } from '../sim/types';
 
 export type ColorMode = 'job' | 'happiness' | 'econ' | 'auth' | 'trad' | 'faction' | 'wealth' | 'class' | 'subculture' | 'activity';
-export type BuildingColorMode = 'type' | 'ownership';
+export type BuildingColorMode = 'type' | 'ownership' | 'tier' | 'landValue';
 
 export const JOB_COLORS: Record<Job, string> = {
   farmer: '#74b816',
@@ -65,33 +65,37 @@ export const SUBCULTURE_COLORS: Record<Subculture, string> = {
 };
 
 export const BUILDING_COLORS: Record<BuildingType, string> = {
-  house: '#ebe6dc',
-  tenement: '#cfc8bc',
-  manor: '#f3e5c8',
-  farm: '#d8eac0',
-  mill: '#e8dcc4',
-  bakery: '#f2d8bf',
-  lumber_camp: '#dcc6aa',
-  mine: '#c5c9ce',
-  workshop: '#d5c6b8',
-  smithy: '#c9bdb6',
-  tailor_shop: '#e6d3e8',
-  factory: '#bfc6cf',
-  warehouse: '#d4cfc7',
-  market: '#f8e7a8',
-  bank: '#d0e3d4',
-  tavern: '#ebd1b7',
-  theater: '#f2cfe0',
-  clinic: '#f7d4e0',
-  school: '#cfe2f7',
-  university: '#c5d4f5',
-  temple: '#f5e6c4',
-  townhall: '#d9d0f2',
-  guardhouse: '#b9c0e6',
-  prison: '#b4b8bf',
-  yard: '#f7e2c4',
-  plaza: '#f1f1ef',
-  monument: '#e3dfd5',
+  shanty: '#9f8b75',
+  house: '#f2e8d9',
+  tenement: '#d6c8b8',
+  manor: '#f5ebd6',
+  farm: '#c8df9b',
+  mill: '#eadbc2',
+  bakery: '#f2d3b3',
+  lumber_camp: '#d5b996',
+  mine: '#9fa8b2',
+  workshop: '#d7c3ae',
+  smithy: '#b8a69d',
+  tailor_shop: '#e6cee8',
+  factory: '#a8b4c2',
+  warehouse: '#cfc8be',
+  market: '#f6df96',
+  bank: '#c7dfd0',
+  tavern: '#e8c6a6',
+  theater: '#eec4d8',
+  clinic: '#f6cad7',
+  school: '#c4ddf5',
+  university: '#b7c9f2',
+  temple: '#f3e1b8',
+  townhall: '#d4c9ee',
+  guardhouse: '#b2bbe3',
+  prison: '#9ea5ae',
+  yard: '#f2d9b6',
+  plaza: '#ece9e1',
+  monument: '#dfd8c8',
+  park: '#89be68',
+  transit: '#9bbad6',
+  statue: '#e7c468',
 };
 
 export const COLOR_MODE_LABELS: Record<ColorMode, string> = {

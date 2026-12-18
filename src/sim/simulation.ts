@@ -2,7 +2,7 @@ import { Rng, clamp, lerp } from './rng';
 import { firstName, surname } from './names';
 import { regimeName, clonePolicy, cloneCulture } from './presets';
 import type {
-  Agent, Beliefs, Building, BuildingType, EventKind, Good, Household, Personality, Scene, SimEvent, Subculture, Vec2, WorldConfig, WorldState,
+  Agent, Beliefs, Building, BuildingType, EventKind, Good, Household, LifeGoal, Personality, Scene, SimEvent, Subculture, Vec2, WorldConfig, WorldState,
 } from './types';
 import { DAYS_PER_YEAR as DAYS_PER_YEAR_CONST } from './types';
 import { runEconomyDay, BUILDING_PRODUCTION } from './economy';
@@ -10,8 +10,14 @@ import { runSocietyDay } from './society';
 import { runPoliticsDay, createEstablishment, handleLeaderDeath } from './politics';
 import { updateAgentHour, moveAgent } from './behavior';
 import { recordStats } from './stats';
-import { genTerrain, isWater, siteQuality } from './terrain';
+import { genTerrain, isWater, siteQuality, wadeFactor } from './terrain';
 import { updateEnvironmentDay } from './environment';
+import { AgentSoA } from './soa';
+import { createInitialUrban, initUrbanWorld, runUrbanDay } from './urban';
+import { initTradeAndMedia, runMindDay } from './mind';
+import { runEventsDay } from './events';
+import { initCandidate, runCandidateDay } from './candidate';
+import { applyChaosMods, runScenarioDay, SCENARIOS } from './scenarios';
 
 export const TICKS_PER_HOUR = 4;
 export const DAYS_PER_YEAR = DAYS_PER_YEAR_CONST;
@@ -24,16 +30,20 @@ const SITE_WEIGHTS: Partial<Record<BuildingType, { site: number; adj: number; di
   mine: { site: 1.4, adj: 0.05, dist: 0.06 },
   lumber_camp: { site: 1.4, adj: 0.05, dist: 0.06 },
   mill: { site: 0.8, adj: 0.15, dist: 0.2 },
+  shanty: { site: 0, adj: 0.1, dist: -0.35 },
   tenement: { site: 0, adj: 0.5, dist: 0.5 },
   house: { site: 0, adj: 0.38, dist: 0.3 },
   manor: { site: 0, adj: 0.3, dist: 0.16 },
-  factory: { site: 0.2, adj: 0.3, dist: 0.22 },
+  factory: { site: 0.2, adj: 0.25, dist: 0.14 },
   workshop: { site: 0.2, adj: 0.38, dist: 0.32 },
   smithy: { site: 0.2, adj: 0.38, dist: 0.32 },
-  warehouse: { site: 0, adj: 0.35, dist: 0.3 },
-  prison: { site: 0, adj: 0.15, dist: 0.1 },
+  warehouse: { site: 0, adj: 0.35, dist: 0.25 },
+  prison: { site: 0, adj: 0.15, dist: 0.08 },
+  park: { site: 0.3, adj: 0.4, dist: 0.45 },
+  transit: { site: 0, adj: 0.55, dist: 0.55 },
+  statue: { site: 0, adj: 0.6, dist: 0.7 },
 };
-export const STATE_VERSION = 9;
+export const STATE_VERSION = 10;
 
 /** Per-version upgraders: key = version being migrated FROM. Fill new fields with
  *  deterministic defaults so old saves keep loading. */
@@ -49,7 +59,6 @@ const MIGRATIONS: Record<number, (s: any) => void> = {
     for (const b of s.buildings) b.condition ??= 1;
   },
   5: s => {
-    // Institutions: constitution defaults inferred from existing policy; parliament & party fields
     s.policy.electoralSystem ??= 'fptp';
     s.policy.suffrage ??= s.policy.governance === 'democracy' ? 0.85 : 0.3;
     s.policy.termLimits ??= 0;
@@ -70,25 +79,53 @@ const MIGRATIONS: Record<number, (s: any) => void> = {
     }
   },
   6: s => {
-    // Authoritarian realism: adaptive expectations, security loyalty, thaw/tighten cadence
     s.culture.comfortNorm ??= -1;
     s.gov.securityLoyalty ??= 0.75;
     s.gov.lastCourse ??= s.day ?? 0;
   },
   7: s => { s.gov.lastMerge ??= -999; },
   8: s => {
-    // Constitutional baseline, regime-change/concession clocks, felt (income) inequality
     s.gov.baseline ??= { policy: { ...(s.config?.policy ?? s.policy) }, beliefs: { ...(s.config?.culture?.beliefCenter ?? s.culture.beliefCenter) } };
     s.gov.lastRegimeChange ??= -9999;
     s.gov.lastConcession ??= -999;
     s.gov.incomeGini ??= 0.3;
     for (const st of s.stats ?? []) st.incomeGini ??= st.gini * 0.55;
   },
+  9: s => {
+    s.mode ??= s.config?.mode ?? 'sandbox';
+    s.spice ??= s.config?.spice ?? 'standard';
+    s.policy.zoningFreedom ??= 0.6;
+    s.policy.tariffs ??= 0.1;
+    s.policy.greenRegulation ??= 0.2;
+    s.policy.absurdLaws ??= [];
+    s.policy.mandatoryHat ??= 'none';
+    s.gov.cityName ??= 'Veridia';
+    s.gov.currencyName ??= 'Crowns';
+    s.gov.newspaperName ??= `The ${s.gov.cityName} Chronicle`;
+    s.market.bubbleHeat ??= 0;
+    s.market.tradeBalance ??= 0;
+    s.urban ??= createInitialUrban(s.config?.eraMode ?? 'dynamic', s.agents?.length ?? 400);
+    s.socialFeed ??= [];
+    s.dilemmaCooldowns ??= {};
+    s.dilemmaHistory ??= [];
+    s.activeDilemma ??= null;
+    s.lastBroadcast ??= null;
+    s.candidate ??= null;
+    s.scenario ??= null;
+    s.craze ??= null;
+    s.causalNotes ??= { inflation: [], happiness: [], legitimacy: [], housing: [] };
+    for (const b of s.buildings ?? []) {
+      b.tier ??= b.type === 'tenement' ? 2 : 1;
+      b.floors ??= Math.max(1, Math.round((b.size?.h ?? 3) / 2.6));
+      b.landValue ??= 0.4;
+    }
+  },
 };
 
 export const BUILDING_SPECS: Record<BuildingType, { w: number; d: number; h: number; cap: number }> = {
-  house: { w: 4.2, d: 4.2, h: 3.0, cap: 5 },
-  tenement: { w: 5.8, d: 5.8, h: 6.8, cap: 14 },
+  shanty: { w: 3.6, d: 3.4, h: 2.1, cap: 4 },
+  house: { w: 4.4, d: 4.4, h: 3.1, cap: 5 },
+  tenement: { w: 6.0, d: 6.0, h: 6.8, cap: 14 },
   manor: { w: 6.8, d: 6.2, h: 4.8, cap: 7 },
   farm: { w: 8.2, d: 8.2, h: 0.35, cap: 6 },
   mill: { w: 4.8, d: 4.8, h: 6.2, cap: 5 },
@@ -100,7 +137,7 @@ export const BUILDING_SPECS: Record<BuildingType, { w: number; d: number; h: num
   tailor_shop: { w: 5.2, d: 4.8, h: 3.6, cap: 5 },
   factory: { w: 7.6, d: 6.8, h: 5.8, cap: 12 },
   warehouse: { w: 6.8, d: 5.8, h: 4.0, cap: 4 },
-  market: { w: 7.6, d: 7.6, h: 2.2, cap: 6 },
+  market: { w: 7.6, d: 7.6, h: 2.6, cap: 6 },
   bank: { w: 6.2, d: 5.8, h: 5.4, cap: 5 },
   tavern: { w: 5.8, d: 5.4, h: 3.8, cap: 5 },
   theater: { w: 7.0, d: 6.4, h: 5.2, cap: 6 },
@@ -112,8 +149,11 @@ export const BUILDING_SPECS: Record<BuildingType, { w: number; d: number; h: num
   guardhouse: { w: 5.6, d: 5.6, h: 5.2, cap: 8 },
   prison: { w: 6.6, d: 6.6, h: 4.4, cap: 12 },
   yard: { w: 7.0, d: 7.0, h: 1.2, cap: 8 },
-  plaza: { w: 8.4, d: 8.4, h: 0.18, cap: 0 },
+  plaza: { w: 8.4, d: 8.4, h: 0.22, cap: 0 },
   monument: { w: 5.2, d: 5.2, h: 7.5, cap: 0 },
+  park: { w: 8.2, d: 8.2, h: 0.25, cap: 0 },
+  transit: { w: 7.2, d: 5.8, h: 4.2, cap: 4 },
+  statue: { w: 5.4, d: 5.4, h: 9.5, cap: 0 },
 };
 
 const zeroGoods = (): Record<Good, number> => ({ food: 0, raw: 0, goods: 0, tools: 0, luxury: 0 });
@@ -121,6 +161,7 @@ const zeroGoods = (): Record<Good, number> => ({ food: 0, raw: 0, goods: 0, tool
 export class Simulation {
   state: WorldState;
   rng: Rng;
+  soa = new AgentSoA();
   agentMap = new Map<number, Agent>();
   householdMap = new Map<number, Household>();
   buildingMap = new Map<number, Building>();
@@ -138,15 +179,32 @@ export class Simulation {
     this.rng = new Rng(state.rngState);
     this.reindex();
     this.computeFreeCells();
+    this.syncSoA();
+  }
+
+  syncSoA() {
+    this.soa.syncFromAgents(
+      this.state.agents,
+      this.state.day,
+      this.state.gov.leaderId,
+      this.state.policy.mandatoryHat,
+    );
   }
 
   // ---------- construction ----------
 
   static create(config: WorldConfig): Simulation {
     const policy = clonePolicy(config.policy);
+    policy.zoningFreedom ??= 0.6;
+    policy.tariffs ??= 0.1;
+    policy.greenRegulation ??= 0.2;
+    policy.absurdLaws ??= [];
+    policy.mandatoryHat ??= 'none';
     const culture = cloneCulture(config.culture);
     const pop = config.population;
     const basePrices: Record<Good, number> = { food: 2.0, raw: 1.6, goods: 3.2, tools: 4.5, luxury: 6.5 };
+    const cityNames = ['Veridia', 'Port Aurelia', 'Novograd', 'Solstice Bay', 'Alderbrook', 'Valenhold', 'Marigold', 'Cinderford'];
+    const cityName = config.cityName || cityNames[(config.seed >>> 0) % cityNames.length];
     const state: WorldState = {
       version: STATE_VERSION,
       config: { ...config, policy: clonePolicy(policy), culture: cloneCulture(culture) },
@@ -159,6 +217,9 @@ export class Simulation {
         securityLoyalty: 0.8, lastCourse: 0, lastMerge: -999,
         baseline: { policy: clonePolicy(policy), beliefs: { ...culture.beliefCenter } },
         lastRegimeChange: -9999, lastConcession: -999, incomeGini: 0.3,
+        cityName,
+        currencyName: config.currencyName || 'Crowns',
+        newspaperName: `The ${cityName} Chronicle`,
       },
       policy,
       culture: { ...culture, comfortNorm: -1 },
@@ -177,6 +238,8 @@ export class Simulation {
         moneySupply: 0,
         totalPrivateDebt: 0,
         defaultCount: 0,
+        bubbleHeat: 0,
+        tradeBalance: 0,
       },
       plan: {
         strategy: policy.planningStrategy,
@@ -191,7 +254,6 @@ export class Simulation {
       },
       store: { food: pop * 7, raw: pop * 3, goods: pop * 2.5, tools: pop * 1.2, luxury: pop * 0.6 },
       harvest: 1,
-      // Dedicated stream so terrain generation doesn't perturb the simulation RNG
       terrain: genTerrain(new Rng(((config.seed >>> 0) || 1) ^ 0x51ed2b)),
       weather: { kind: 'clear', daysLeft: 3 },
       stats: [], events: [],
@@ -199,13 +261,34 @@ export class Simulation {
       nextId: 1,
       rngState: config.seed >>> 0 || 1,
       graveyard: 0,
+      mode: config.mode ?? 'sandbox',
+      spice: config.spice ?? 'standard',
+      socialFeed: [],
+      dilemmaCooldowns: {},
+      dilemmaHistory: [],
+      activeDilemma: null,
+      lastBroadcast: null,
+      candidate: null,
+      scenario: null,
+      craze: null,
+      causalNotes: { inflation: [], happiness: [], legitimacy: [], housing: [] },
     };
     const sim = new Simulation(state);
     sim.generateWorld();
+    initUrbanWorld(sim);
+    initTradeAndMedia(sim);
     createEstablishment(sim);
-    sim.log(`${state.gov.regimeName} founded with ${state.agents.length} citizens across ${state.buildings.length} structures.`, 'politics');
+    if (config.chaosMods?.length) applyChaosMods(sim, config.chaosMods);
+    if (config.scenarioId) {
+      const sc = SCENARIOS.find(x => x.id === config.scenarioId);
+      sc?.setup(sim);
+    } else if (config.mode === 'candidate' && config.candidateConfig) {
+      initCandidate(sim, config.candidateConfig);
+    }
+    sim.log(`${state.gov.regimeName} of ${cityName} founded with ${state.agents.length} citizens across ${state.buildings.length} structures.`, 'politics');
     runEconomyDay(sim);
     recordStats(sim);
+    sim.syncSoA();
     return sim;
   }
 
@@ -491,21 +574,14 @@ export class Simulation {
       N: inheritP('N'),
     };
 
-    // Psychological roots of ideology (Jost / Haidt empirical correlations):
-    // High Openness -> progressive (-trad) & libertarian (-auth)
-    // High Conscientiousness -> order/tradition (+trad, +auth) & individual merit (+econ)
-    // High Agreeableness -> egalitarian/collectivist (-econ)
-    // High Neuroticism -> safety-seeking (+auth)
-    const psychEcon = (personality.C - 0.5) * 0.45 - (personality.A - 0.5) * 0.55;
-    const psychAuth = (personality.C - 0.5) * 0.35 + (personality.N - 0.5) * 0.25 - (personality.O - 0.5) * 0.45;
-    const psychTrad = (personality.C - 0.5) * 0.45 - (personality.O - 0.5) * 0.55;
+    // Mild empirical personality-ideology correlations (capped so every ideology has diverse temperaments)
+    const psychEcon = (personality.C - 0.5) * 0.22 - (personality.A - 0.5) * 0.25;
+    const psychAuth = (personality.C - 0.5) * 0.18 + (personality.N - 0.5) * 0.14 - (personality.O - 0.5) * 0.22;
+    const psychTrad = (personality.C - 0.5) * 0.22 - (personality.O - 0.5) * 0.26;
 
     const spread = Math.max(0.36, c.beliefSpread);
     const disposition: Beliefs = parents.length
       ? {
-        // Children inherit from parents, absorb the surrounding culture, and add their own temperament
-        // plus generational novelty. The culture term keeps a society's centre from regressing to zero.
-        // (parent + culture weights sum to 1 so the society's centre is inherited, not halved)
         econ: clamp((parents.reduce((s, p) => s + p.beliefs.econ, 0) / parents.length) * 0.6 + c.beliefCenter.econ * 0.4 + psychEcon * 0.35 + rng.normal(0, spread * 0.75), -1, 1),
         auth: clamp((parents.reduce((s, p) => s + p.beliefs.auth, 0) / parents.length) * 0.6 + c.beliefCenter.auth * 0.4 + psychAuth * 0.35 + rng.normal(0, spread * 0.75), -1, 1),
         trad: clamp((parents.reduce((s, p) => s + p.beliefs.trad, 0) / parents.length) * 0.6 + c.beliefCenter.trad * 0.4 + psychTrad * 0.35 + rng.normal(0, spread * 0.75), -1, 1),
@@ -516,8 +592,6 @@ export class Simulation {
         trad: clamp(c.beliefCenter.trad + psychTrad * 0.45 + rng.normal(0, spread), -1, 1),
       };
 
-    // Regime socialisation: under closed regimes, schools, youth leagues and state media imprint the
-    // official ideology on children born into the system (weaker where civic life is free).
     if (parents.length) {
       const indoctrination = (1 - this.state.policy.civilLiberty) * (1 - this.state.policy.pressFreedom) * 0.4;
       const g = this.state.gov.position;
@@ -536,6 +610,14 @@ export class Simulation {
     const home = hh?.homeId != null ? this.building(hh.homeId) : null;
     const pos = home ? { x: home.pos.x + rng.range(-2, 2), z: home.pos.z + rng.range(-2, 2) } : { x: rng.range(-5, 5), z: rng.range(-5, 5) };
     const edu = o.age >= 18 ? clamp(rng.normal(0.48, 0.22)) : o.age >= 6 ? clamp((o.age - 6) / 16 * 0.5) : 0;
+    const goalPool: LifeGoal[] = ['homeowner', 'family', 'quiet', 'business', 'wealth', 'union', 'office', 'artist', 'elite'];
+    const goal: LifeGoal =
+      personality.E > 0.72 && Math.abs(beliefs.econ) + Math.abs(beliefs.auth) > 0.8 ? 'office'
+        : beliefs.econ > 0.35 && personality.C > 0.58 ? 'business'
+        : beliefs.econ < -0.35 && personality.E > 0.55 ? 'union'
+        : personality.O > 0.7 ? 'artist'
+        : personality.A > 0.65 ? 'family'
+        : rng.pick(goalPool);
     const a: Agent = {
       id: this.nextId(), name: `${firstName(rng, o.sex)} ${last}`, sex: o.sex, age: o.age,
       personality, disposition, beliefs,
@@ -552,10 +634,16 @@ export class Simulation {
       subculture: pickSubculture(beliefs, personality, religiosity),
       job: o.age < 18 ? 'child' : o.age >= 65 ? 'retired' : 'unemployed',
       workplaceId: null, householdId: o.householdId, partnerId: null,
-      parents: parents.map(p => p.id), children: [], friends: [],
+      parents: parents.map(p => p.id), children: [], friends: [], rivals: [],
       factionId: null, commitment: 0,
       activity: 'home', pos, target: { ...pos }, targetBuildingId: home?.id ?? null,
       jailedUntil: -1, hungerDays: 0, unemployedDays: 0, income: 0, memory: [],
+      goal,
+      goalProgress: 0,
+      protestThreshold: clamp(0.55 - personality.E * 0.25 + personality.N * 0.2 - personality.O * 0.15 + rng.normal(0, 0.14), 0.06, 0.92),
+      skinTone: parents.length ? (parents[0].skinTone ?? rng.int(0, 4)) : rng.int(0, 4),
+      hairColor: parents.length ? (parents[0].hairColor ?? rng.int(0, 5)) : rng.int(0, 5),
+      promiseTrust: 0.6,
     };
     this.state.agents.push(a);
     this.agentMap.set(a.id, a);
@@ -623,9 +711,9 @@ export class Simulation {
     for (const l of this.listeners) l(e);
   }
 
-  remember(a: Agent, text: string) {
-    a.memory.push({ day: this.state.day, text });
-    if (a.memory.length > 12) a.memory.shift();
+  remember(a: Agent, text: string, tag?: string) {
+    a.memory.push(tag ? { day: this.state.day, text, tag } : { day: this.state.day, text });
+    if (a.memory.length > 16) a.memory.shift();
   }
 
   // ---------- agent lifecycle ----------
@@ -714,6 +802,48 @@ export class Simulation {
     s.rngState = this.rng.state;
   }
 
+  /** Fast hourly macro-tick: advances `ticks` (default 4 = 1 hour) with single-pass movement. */
+  tickMacro(ticks = TICKS_PER_HOUR) {
+    const s = this.state;
+    s.tick += ticks;
+    this.invalidateBuildings();
+    s.hour++;
+    if (s.hour >= 24) {
+      s.hour = 0;
+      s.day++;
+      this.runDay();
+    }
+    if (s.hour === 19) this.snapshotGatherings();
+    if (s.hour === 8 || s.hour === 18 || s.hour === 19) this.rebuildSpatial();
+    for (const a of s.agents) updateAgentHour(this, a);
+    const t = s.terrain;
+    this.soa.stepMovement(s.agents, 9.5 * Math.max(1, ticks * 0.7), (x, z) => wadeFactor(t, { x, z }), false);
+    s.rngState = this.rng.state;
+  }
+
+  /** Hyper-speed full-day step for 256x..1000x Century Mode (keeps full daily sim fidelity). */
+  runDayFast() {
+    const s = this.state;
+    s.tick += 24 * TICKS_PER_HOUR;
+    s.day++;
+    s.hour = 19;
+    this.invalidateBuildings();
+    this.rebuildSpatial();
+    for (const a of s.agents) updateAgentHour(this, a);
+    this.soa.stepMovement(s.agents, 999, () => 1, true);
+    this.snapshotGatherings();
+    this.runDay();
+    s.hour = 12;
+    for (const a of s.agents) updateAgentHour(this, a);
+    this.soa.stepMovement(s.agents, 999, () => 1, true);
+    s.rngState = this.rng.state;
+  }
+
+  runDaysFast(n: number) {
+    for (let i = 0; i < n; i++) this.runDayFast();
+    this.syncSoA();
+  }
+
   runDays(n: number) {
     const ticks = n * 24 * TICKS_PER_HOUR;
     for (let i = 0; i < ticks; i++) this.tick();
@@ -731,9 +861,14 @@ export class Simulation {
 
   private runDay() {
     updateEnvironmentDay(this);
+    runUrbanDay(this);
     runEconomyDay(this);
     runSocietyDay(this);
+    runMindDay(this);
     runPoliticsDay(this);
+    runEventsDay(this);
+    runCandidateDay(this);
+    runScenarioDay(this);
     recordStats(this);
   }
 
@@ -751,7 +886,10 @@ export class Simulation {
       migrate(state);
       state.version++;
     }
-    return new Simulation(state);
+    const sim = new Simulation(state);
+    if (!sim.state.tradePartners?.length || !sim.state.media?.length) initTradeAndMedia(sim);
+    if (!sim.state.urban?.roads?.length) initUrbanWorld(sim);
+    return sim;
   }
 }
 

@@ -34,20 +34,21 @@ export function districtKeyOf(pos: Vec2): number {
 const ECON_CAT: Partial<Record<BuildingType, string>> = {
   farm: 'agrarian', mill: 'agrarian',
   mine: 'industrial', factory: 'industrial', workshop: 'industrial', lumber_camp: 'industrial', smithy: 'industrial', warehouse: 'industrial', yard: 'industrial',
-  market: 'commerce', bank: 'commerce', tavern: 'commerce', tailor_shop: 'commerce', bakery: 'commerce',
-  school: 'learned', university: 'learned', theater: 'learned', clinic: 'learned',
+  market: 'commerce', bank: 'commerce', tavern: 'commerce', tailor_shop: 'commerce', bakery: 'commerce', transit: 'commerce',
+  school: 'learned', university: 'learned', theater: 'learned', clinic: 'learned', park: 'learned',
   temple: 'clerical',
-  townhall: 'civic', plaza: 'civic', guardhouse: 'civic', prison: 'civic', monument: 'civic',
+  townhall: 'civic', plaza: 'civic', guardhouse: 'civic', prison: 'civic', monument: 'civic', statue: 'civic',
 };
 
-/** Opinion pull attached to each local economy — where you live shapes what you believe. */
+/** Subtle compositional local-economy nudges (kept light & symmetric so districts reflect
+ *  actual residents' experiences rather than hardcoded ideological stereotypes). */
 const CAT_PULL: Record<string, Partial<Beliefs>> = {
-  industrial: { econ: -0.07, auth: 0.02, trad: 0.02 },   // union towns lean labour
-  agrarian: { econ: -0.02, auth: 0.03, trad: 0.09 },    // the countryside keeps custom
-  commerce: { econ: 0.08, auth: 0, trad: -0.02 },       // market quarters like open trade
-  learned: { econ: -0.02, auth: -0.05, trad: -0.09 },   // universities radicalise
-  clerical: { econ: 0, auth: 0.04, trad: 0.1 },         // temple districts stay devout
-  civic: { econ: 0, auth: 0.03, trad: 0 },
+  industrial: { econ: -0.03, auth: 0.01, trad: 0 },
+  agrarian: { econ: 0, auth: 0.01, trad: 0.04 },
+  commerce: { econ: 0.03, auth: 0, trad: -0.01 },
+  learned: { econ: 0, auth: -0.02, trad: -0.04 },
+  clerical: { econ: 0, auth: 0.02, trad: 0.04 },
+  civic: { econ: 0, auth: 0.01, trad: 0 },
   residential: {},
 };
 
@@ -69,7 +70,7 @@ export function districtMap(sim: Simulation): Map<number, DistrictInfo> {
   };
 
   for (const b of s.buildings) {
-    if (b.type === 'house' || b.type === 'tenement' || b.type === 'manor') {
+    if (b.type === 'house' || b.type === 'tenement' || b.type === 'manor' || b.type === 'shanty') {
       const { d } = sector(b.pos);
       d.homes++;
       const w = b.residents.reduce((t, id) => t + (wealth.get(id) ?? 0), 0) / Math.max(1, b.residents.length);

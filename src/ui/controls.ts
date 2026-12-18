@@ -39,6 +39,9 @@ export const POLICY_FIELDS: Field<Policy>[] = [
   { kind: 'slider', key: 'judiciary', label: 'Judiciary independence', min: 0, max: 1, step: 0.01, help: 'Independent courts block unconstitutional seizures and soften purges.', fmt: pctFmt },
   { kind: 'slider', key: 'pressFreedom', label: 'Press freedom', min: 0, max: 1, step: 0.01, help: 'Free media propagates corruption scandals; censorship builds hidden dissent that bursts later.', fmt: pctFmt },
   { kind: 'slider', key: 'militaryPower', label: 'Military autonomy', min: 0, max: 1, step: 0.01, help: 'How independent and powerful the armed guards are — high values invite coups when the regime weakens.', fmt: pctFmt },
+  { kind: 'slider', key: 'zoningFreedom', label: 'Skyline & zoning freedom', min: 0, max: 1, step: 0.01, help: 'Low = heritage low-rise caps (NIMBY); High = dense apartments & skyscrapers (YIMBY).', fmt: pctFmt },
+  { kind: 'slider', key: 'tariffs', label: 'Foreign tariffs', min: 0, max: 0.6, step: 0.01, help: 'Customs duties on external trade partners. Protects workshops but raises import prices.', fmt: pctFmt },
+  { kind: 'slider', key: 'greenRegulation', label: 'Green air standards', min: 0, max: 1, step: 0.01, help: 'Cuts industrial pollution & improves city health and land value.', fmt: pctFmt },
   { kind: 'slider', key: 'ownerConcentration', label: 'Wealth concentration', min: 0, max: 1, step: 0.01, help: 'Initial concentration of property in few hands (private ownership).', fmt: pctFmt, setupOnly: true },
 ];
 
